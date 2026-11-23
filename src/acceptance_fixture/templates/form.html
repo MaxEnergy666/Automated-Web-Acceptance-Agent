@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="heading"><div><h1>{{ page_title }}</h1><p class="muted">填写事项信息并保存，所有字段均需填写。</p></div><a href="/">返回事项列表</a></div>
+<section class="panel form-panel" aria-label="事项表单">
+  {% if errors %}<div class="errors" role="alert"><strong>请检查填写的信息</strong><ul>{% for message in errors.values() %}<li>{{ message }}</li>{% endfor %}</ul></div>{% endif %}
+  <form id="item-form" method="post" action="{% if item_no is none %}/items{% else %}/items/{{ item_no }}/edit{% endif %}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if submission_id %}<input type="hidden" name="submission_id" value="{{ submission_id }}">{% endif %}
+    <div class="field"><label for="item-title">标题</label><input id="item-title" name="title" required maxlength="120" value="{{ values.title }}" aria-describedby="title-hint{% if errors.title %} title-error{% endif %}"{% if errors.title %} aria-invalid="true"{% endif %}><p class="hint" id="title-hint">最多 120 个字符，保存时会去掉首尾空格。</p>{% if errors.title %}<p class="error-text" id="title-error">{{ errors.title }}</p>{% endif %}</div>
+    <div class="form-grid">
+      {% for field, label, choices in [('project', '项目', projects), ('status', '状态', statuses), ('priority', '优先级', priorities)] %}
+      <div class="field"><label for="item-{{ field }}">{{ label }}</label><select id="item-{{ field }}" name="{{ field }}" required{% if errors[field] %} aria-invalid="true" aria-describedby="{{ field }}-error"{% endif %}>{% for value in choices %}<option value="{{ value }}"{% if values[field] == value %} selected{% endif %}>{{ value }}</option>{% endfor %}</select>{% if errors[field] %}<p class="error-text" id="{{ field }}-error">{{ errors[field] }}</p>{% endif %}</div>
+      {% endfor %}
+    </div>
+    <div class="actions"><button type="submit">{% if item_no is none %}创建{% else %}保存修改{% endif %}</button><a href="/">取消</a></div>
+  </form>
+</section>
+{% endblock %}

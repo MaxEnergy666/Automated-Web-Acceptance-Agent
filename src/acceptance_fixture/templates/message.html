@@ -1,0 +1,4 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel form-panel"><p class="muted">{{ code }}</p><h1>{{ page_title }}</h1><p>{{ message }}</p>{% if code != 401 %}<div class="actions"><a class="button secondary" href="/">返回事项列表</a></div>{% endif %}</section>
+{% endblock %}

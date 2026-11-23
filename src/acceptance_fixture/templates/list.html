@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="heading"><div><h1>事项列表</h1><p class="muted">查看事项，按项目、状态和优先级缩小范围。</p></div><a class="button" href="/items/new">创建事项</a></div>
+{% if notice %}<div class="notice" role="status">{{ notice }}</div>{% endif %}
+{% if errors %}<div class="errors" role="alert"><strong>请检查筛选条件</strong><ul>{% for message in errors.values() %}<li>{{ message }}</li>{% endfor %}</ul></div>{% endif %}
+<section class="panel" aria-label="筛选事项">
+  <form id="filter-form" method="get" action="/">
+    <div class="filter-grid">
+      <div><label for="filter-title">标题</label><input id="filter-title" name="title" type="search" maxlength="120" value="{{ filters.title }}" placeholder="输入标题关键词"></div>
+      <div><label for="filter-project">项目</label><select id="filter-project" name="project"><option value="">全部项目</option>{% for value in projects %}<option value="{{ value }}"{% if filters.project == value %} selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>
+      <div><label for="filter-status">状态</label><select id="filter-status" name="status"><option value="">全部状态</option>{% for value in statuses %}<option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>
+      <div><label for="filter-priority">优先级</label><select id="filter-priority" name="priority"><option value="">全部优先级</option>{% for value in priorities %}<option value="{{ value }}"{% if filters.priority == value %} selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="actions"><button type="submit">筛选</button><a href="/">清空筛选</a></div>
+  </form>
+</section>
+<section class="panel table-panel" aria-label="事项结果">
+  <div class="table-caption"><h2>事项</h2><span class="muted" id="result-count">共 {{ total }} 条</span></div>
+  {% if items %}
+  <div class="table-wrap"><table><caption>事项查询结果，每页最多两条</caption><thead><tr><th scope="col">编号</th><th scope="col">标题</th><th scope="col">项目</th><th scope="col">状态</th><th scope="col">优先级</th><th scope="col">操作</th></tr></thead>
+    <tbody>{% for item in items %}<tr id="item-T{{ item.item_no }}" data-item-id="T{{ item.item_no }}" data-item-no="{{ item.item_no }}">
+      <th scope="row">T{{ item.item_no }}</th><td data-field="title">{{ item.title }}</td><td data-field="project">{{ item.project }}</td><td data-field="status"><span class="status{% if item.status == '已完成' %} status-complete{% endif %}">{{ item.status }}</span></td><td data-field="priority">{{ item.priority }}</td><td><a href="/items/{{ item.item_no }}/edit" aria-label="修改 T{{ item.item_no }} {{ item.title }}">修改</a></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="empty">当前页没有事项。可以调整筛选条件，或创建一条新事项。</p>{% endif %}
+  <nav class="pagination" aria-label="事项分页"><span id="page-indicator" class="muted">第 {{ page_number }} / {{ pages }} 页 · 每页 2 条</span>{% if previous_url %}<a class="button secondary" href="{{ previous_url }}">上一页</a>{% endif %}{% if next_url %}<a class="button secondary" href="{{ next_url }}">下一页</a>{% endif %}</nav>
+</section>
+{% endblock %}

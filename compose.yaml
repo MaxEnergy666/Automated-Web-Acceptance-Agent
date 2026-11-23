@@ -1,0 +1,61 @@
+name: website-acceptance-p2
+
+services:
+  mysql:
+    image: ${ACCEPTANCE_MYSQL_IMAGE:-mysql:8.4.13}
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_INITDB_SKIP_TZINFO: "1"
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --mysqlx=OFF
+    ports:
+      - "127.0.0.1:${ACCEPTANCE_MYSQL_PORT:-3308}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - type: bind
+        source: ./infra/mysql/init/00-bootstrap.sh
+        target: /docker-entrypoint-initdb.d/00-bootstrap.sh
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets:
+      - mysql_root
+      - fixture_app
+      - fixture_seed
+      - fixture_check
+      - harness_record
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          set +x;
+          mysql --defaults-extra-file=<(printf '[client]\nuser=fixture_check\npassword=%s\n' "$$(cat /run/secrets/fixture_check)")
+          --protocol=TCP --host=127.0.0.1 --database=fixture_p2
+          --batch --skip-column-names --execute='SELECT COUNT(*) FROM items'
+          >/dev/null 2>&1
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+volumes:
+  mysql_data:
+
+# Only this dedicated MySQL service receives these files. Values stay out of YAML.
+secrets:
+  mysql_root:
+    file: ${ACCEPTANCE_STATE_DIR:?Run scripts/start-db.sh to prepare local secrets}/mysql_root
+  fixture_app:
+    file: ${ACCEPTANCE_STATE_DIR:?Run scripts/start-db.sh to prepare local secrets}/fixture_app
+  fixture_seed:
+    file: ${ACCEPTANCE_STATE_DIR:?Run scripts/start-db.sh to prepare local secrets}/fixture_seed
+  fixture_check:
+    file: ${ACCEPTANCE_STATE_DIR:?Run scripts/start-db.sh to prepare local secrets}/fixture_check
+  harness_record:
+    file: ${ACCEPTANCE_STATE_DIR:?Run scripts/start-db.sh to prepare local secrets}/harness_record
