@@ -1,13 +1,13 @@
 # 网站自动验收开发交接
 
-> 交接日期 2026-11-23（Asia/Shanghai）。P2.1—P2.3 已完成，P2.4 尚未开始。本文件是换会话时的快照。持续进度见 [task.md 第 0 节](../specs/task.md)，验收约束见 [spec.md](../specs/spec.md)，阶段安排见 [plan.md](../specs/plan.md)。
+> 交接日期 2026-11-25（Asia/Shanghai）。P3 已接入 DeepSeek 无 RAG Agent。正常、网站故障和证据不足三种结论均已在真实浏览器实测。P4 待接续。[任务记录](../specs/task.md) · [验收规范](../specs/spec.md) · [实施计划](../specs/plan.md)
 
 ## 1. 从哪里接手
 
 - Windows 项目根目录为 `D:\Desktop\网站自动验收`，从 WSL 使用 `/mnt/d/Desktop/网站自动验收`。打开这份现有工作区。
-- 交接时分支为 `main`，`HEAD` 为 `a72e422`，与本地记录的 `origin/main` 一致，暂存区为空。三份 `specs` 文档有未提交修改。P2.1—P2.3 的代码、测试、配置及依赖锁都在未跟踪文件中，本次新增交接文件也留在工作区。
-- **只克隆仓库或只打开 `a72e422` 会缺少已实现的 P2 代码。** 新会话先看 `git status --short --branch --untracked-files=all`，保留现有修改和未跟踪文件。需要跨机器迁移时，先由用户决定如何保存当前工作区。
-- 读完本页后，依次读 [任务状态](../specs/task.md)、[P2.4 计划](../specs/plan.md) 和 [用例合同与动作约束](../specs/spec.md)。当前用户指令、实际工作区与运行结果优先于历史记录。
+- 本轮接手时，`main` 与本地 `origin/main` 均为 `68bc606`。P2.4、P2.5 已暂存的修改及工作区中的 P2.6 文件均保留，P3 在同一工作区继续。
+- 新会话先看 `git status --short --branch --untracked-files=all`，保留修改和未跟踪文件。本机运行证据保存在 `artifacts/`，Git 忽略该目录。
+- 读完本页后，依次读任务状态、P4 计划和用例合同。当前用户指令、实际工作区与运行结果优先于历史记录。[任务状态](../specs/task.md) · [P4 计划](../specs/plan.md) · [用例合同](../specs/spec.md)
 
 ## 2. 项目目标和技术栈
 
@@ -18,18 +18,32 @@
 | 已用并验证 | Windows 11 上的 WSL2 Ubuntu；Python 3.12.16、uv 0.13.9 与 `uv.lock`；练习站使用 FastAPI、Uvicorn、Jinja2，控制命令使用 argparse |
 | 已用并验证 | Docker Compose、MySQL 8.4.13、SQLAlchemy、PyMySQL；项目专用数据卷和分离的读写角色 |
 | 已用并验证 | Playwright Python 1.64.1 与 Chromium 无头浏览器、pytest、Ruff；已有正常站回归和六组开发复现 |
-| 规划 | P2.4 公共浏览器工具、P2.5 独立验收器、P2.6 正式运行记录与报告。Typer/Rich、结构迁移工具等按对应工作单元决定引入 |
-| 规划 | P3 单 Agent、LangGraph 与百炼 Qwen 工具调用；P4 版本化 RAG、Qdrant、BM25；P5 Redis/Celery；P6 对照评估，P7 固定版本开源站，P9 可选展示前端 |
+| 已用并验证 | P2.4 创建、修改、组合筛选及逐页浏览。记录实际请求、响应、目标及可见结果。写入不明时只读核对一次 |
+| 已用并验证 | P2.5 独立验收及离线复核。每项结论带预期、实际、理由和证据 |
+| 已用并验证 | P2.6 逐步保存运行、步骤、判定和证据关联。从验收库重建 HTML 报告，核对文件内容，支持用同一组起始数据关联复跑 |
+| 已用并验证 | P3 单 Agent，LangGraph 1.2.24、HTTPX 0.28.1 与 DeepSeek 官方工具调用，沿用 P2 浏览器操作、验收和报告 |
+| 规划 | P4 版本化 RAG、Qdrant、BM25；P5 Redis/Celery；P6 对照评估，P7 固定版本开源站，P9 可选展示前端 |
 
 ## 3. 系统架构与关键文件
 
 本地控制命令准备八条种子并建立隔离会话。Chromium 操作练习站，练习站用自己的账号读写事项。开发测试通过独立只读账号核对记录，或检查每一页的实际结果，并在本地保存证据。
 
-后续在这条路径上加入共用的浏览器操作层、独立验收器和报告，再接入 Agent、资料检索及调度。当前 MySQL 的验收库只有预留的运行登记表，正式运行、步骤、结论和证据表属于 P2.6。
+控制端逐步保存真实操作。独立验收器只接收冻结合同、本次操作记录和只读事实，先确认目标及触发条件，再逐项比较。验收库保存运行及其前次编号、步骤、逐项结论、文件与检查之间的关联。本地文件含浏览器轨迹、截图、独立事实及清单。报告服务使用单独的本机端口。
+
+P3 模型在受限工具中选择下一步，只接收公开目标和可见业务信息。每次请求先通过本机 5 元费用检查，调用后保存模型名、用量、耗时和许可结果。实际提交并刷新列表后，模型只可交验。
 
 | 文件 | 作用 |
 | --- | --- |
-| [cli.py](../src/acceptance_fixture/cli.py) | `acceptance-fixture` 的启动、准备运行与只读快照入口。网页服务监听本机 |
+| [cli.py](../src/acceptance_fixture/cli.py) | 启动练习站、准备运行、读取快照。`run-create` 单独演示新建，`run-case` 执行并验收合同，`check-run` 离线重算 |
+| [browser.py](../src/acceptance_fixture/browser.py) / [create_flow.py](../src/acceptance_fixture/create_flow.py) | 前者限制站点、动作与预算，记录请求响应及可见页面。后者仅用这些动作执行新建任务 |
+| [新建流程实测](../tests/test_p24_create.py) | 正常、假成功、未提交，及缺少控件或响应、独立读取不可用、错标记、地址边界、隔离和预算 |
+| [contracts.py](../src/acceptance_fixture/contracts.py) / [checker.py](../src/acceptance_fixture/checker.py) | 冻结版本、八条种子和预期页序。检查器先核对实际操作，再核对独立事实 |
+| [case_runner.py](../src/acceptance_fixture/case_runner.py) / [case_files.py](../src/acceptance_fixture/case_files.py) | 准备单次运行、保存动作、读取事实及重算结果。准备时的故障标签留在控制端 |
+| [readback.py](../src/acceptance_fixture/readback.py) / [paired_fixture.py](../src/acceptance_fixture/paired_fixture.py) | 首项以只读账号核对事项，第二项为 DEV-04 的专用双提交动作 |
+| [独立验收实测](../tests/test_p25_checker.py) | 六组正常与故障、五类负对照，以及缺证据、跨运行、提前终止和命令行复核 |
+| [002-p26.sql](../infra/mysql/002-p26.sql) / [records.py](../src/acceptance_fixture/records.py) | 追加验收表，登记运行、步骤、证据、判定与复跑关系，管理运行及报告状态 |
+| [evidence.py](../src/acceptance_fixture/evidence.py) / [trace.py](../src/acceptance_fixture/trace.py) | 核对文件归属、大小及内容，保存可用 Playwright 本机查看器打开的脱敏轨迹 |
+| [reporting.py](../src/acceptance_fixture/reporting.py) / [报告模板](../src/acceptance_fixture/templates/report.html) / [P2.6 实测](../tests/test_p26_reports.py) | 从持久记录生成报告，验证实时与本地副本、页面链接、异常恢复及关联复跑 |
 | [control.py](../src/acceptance_fixture/control.py) | 八条种子、独立命名空间、按指定运行重置、保留运行模式和只读快照 |
 | [conditions.py](../src/acceptance_fixture/conditions.py) | 正常模式、六种故障与双提交观察的合法组合 |
 | [web.py](../src/acceptance_fixture/web.py) / [form.html](../src/acceptance_fixture/templates/form.html) / [list.html](../src/acceptance_fixture/templates/list.html) | 健康检查、会话校验、浏览器表单、筛选及分页。创建表单有独立提交标识 |
@@ -38,6 +52,7 @@
 | [compose.yaml](../compose.yaml) / [基础初始化](../infra/mysql/init/00-bootstrap.sh) / [001-p23](../infra/mysql/001-p23.sh) | 专用 MySQL、初始表与权限、可重复执行的增量升级 |
 | [environment.sh](../scripts/environment.sh) / [start-db.sh](../scripts/start-db.sh) / [verify-p23.sh](../scripts/verify-p23.sh) | 本机环境配置、启动并升级项目库、跑开发复现并保存证据 |
 | [P2.1 数据库测试](../tests/test_p21_database.py) / [P2.2 浏览器回归](../tests/test_p22_browser.py) / [P2.3 对照测试](../tests/test_p23_cases.py) | 分别验证读写权限、正常站和隔离、六组故障对照及边界 |
+| [agent.py](../src/acceptance_fixture/agent.py) / [model.py](../src/acceptance_fixture/model.py) / [P3 实测](../tests/test_p3_agent.py) | 单模型决策、工具校验、读取重试、取消、费用上限及运行记录 |
 | [pyproject.toml](../pyproject.toml) / [uv.lock](../uv.lock) | 项目版本、入口和当前依赖锁 |
 
 ## 4. 已验证事实与完成进度
@@ -45,8 +60,13 @@
 - **P2.1 已完成并经用户审核。** 已锁定依赖，并实测项目库读写、只读账号写入被拒绝、验收记录账号跨库查询被拒绝、Chromium 可在 WSL 加载及操作页面。
 - **P2.2 已完成并经用户审核。** 真实浏览器验证过新建、修改、标题查询、组合筛选和翻页；刷新后修改可见。不同运行的数据隔离，重置恢复八条种子并撤销旧会话。已有测试数据在专用容器重建后按快照核对一致。
 - **P2.3 已完成开发验证。** 上次在桌面仓库运行 `bash scripts/verify-p23.sh`，19 项通过（12 个对照场景、5 项既有检查、2 项边界检查，10.32 秒）。六个正常场景均满足合同，六个单故障场景都观察到对应差异。项目库的 001-p23 重复应用，原八条快照保持一致。
-- **本轮交接重新核对了证据文件，沿用上述历史实测结果。** [证据目录](../artifacts/p23/run.smlzHMyj)有 12 份对应独立运行的场景 JSON、10 条服务端观察、[单次提交记录](../artifacts/p23/run.smlzHMyj/single-submission.json)和[假成功截图](../artifacts/p23/run.smlzHMyj/DEV-01-fault.png)。本轮未再次执行浏览器测试。
-- **P2.4 及后续尚未开始。** 当前页面动作在开发测试中直接调用 Playwright。调用这些测试可复现现象，通用浏览器工具和正式独立验收结果留给后续阶段。源代码及数据层可以作为起点，开发场景通过不等于评测机或 Agent 已验收。
+- **P2.4 新建开工前复跑了既有检查。** 19 项全部通过。[当时的基线](../artifacts/p23/run.QKzVG9u2) · [P2.3 开发证据](../artifacts/p23/run.smlzHMyj)
+- **P2.4 新建事项已在真实浏览器复验。** 正常站实际提交一次，刷新可见一条。假成功页也发出一次提交并提示成功，刷新和只读查询均为零条。只填写时提交次数、实际新增均为零。答复丢失时工具停止写入，控制端仍查到已保存的一条。各次运行、截图和记录见 [task.md 第 0 节](../specs/task.md)。
+- **P2.5 已完成。** 接手先复跑原有 30 项。本轮最终 83 项通过。六组正常与六组故障均产生预期结论，五类负对照各六次均为无法判断。练习站关闭后从保存的证据重算 42 个结论，逐项一致。[12 个实测结果](../artifacts/p25/run.nWtTEDH9/acceptance/matrix.json) · [30 个负对照](../artifacts/p25/run.nWtTEDH9/acceptance/controls.json) · [复验经过与截图](../specs/task.md)
+
+- **P2.6 已完成。** 最终 96 项通过，正常站六次通过，六个预置故障均检出，30 个负对照均为无法判断。缺件、同大小改动和错用另一运行的文件都在报告中标为失效。清理本批指定测试范围后，新运行重现旧失败，正常版复跑通过，原来的十个文件可逐字节核对。[正常报告](../artifacts/p26/run.jIMeisa8/reports/74f348b4-813b-4c30-9cbe-9051e24f28f2/report.html) · [原失败](../artifacts/p26/run.jIMeisa8/reports/77026ff7-50d0-4d00-819d-e8bd8fe35799/report.html) · [复跑通过](../artifacts/p26/run.jIMeisa8/reports/6084fd20-c3e0-467c-95d1-c9ed6b29f83c/report.html) · [关站复核](../artifacts/p26/run.jIMeisa8/reports/recheck.json)
+
+- **P3 已完成。** DeepSeek 新建正常版实际保存一条，故障版页面报成功而实际保存零条，一次调用的对照停在打开表单。关站重算三份结果一致。[正常](../artifacts/p3/live.y_jdnkav/0aee8ea3-6568-40d0-a31e-fb0f648b2081/report.html) · [故障](../artifacts/p3/live.y_jdnkav/0c62d471-adfe-45f9-a23b-261968694cc0/report.html) · [无法判断](../artifacts/p3/live.y_jdnkav/3718aded-d179-45cc-b56c-7a7abceda105/report.html) · [本机回归](../artifacts/p3/run.w3ZsWkKz/agent/verification.json)
 
 ## 5. 重要决定
 
@@ -54,7 +74,7 @@
 2. **隔离与权威结果分开。** 项目专用 MySQL 同时承载 `fixture_p2` 和 `harness_p2`。练习站、初始化、只读核验和结果记录使用各自账号，浏览器只访问练习站。原有 MySQL 与 Redis 属于用户环境。
 3. **真实触发先于事实判断。** 成功提示、单个 HTTP 状态和截图不能单独证明保存；筛选分页要逐页查实际编号。一次不确定的写入先只读核验，避免重复提交。正式判定只能使用实际动作与独立事实，准备时的故障标签只供维护者对照。
 4. **专门验证同表单重复提交。** 正常版在短事务里用同一表单的标识检查重复，故障版会产生两条。服务端记录到达与响应准备的顺序，测试确认两个请求来自同一表单、内容相同，且第二次在约两秒内先于首次响应到达。只有一次到达时，重复提交证据不成立。
-5. **缩小下一步交付。** 先让固定脚本和未来 Agent 共用一层浏览器动作，再做独立验收与真实报告。开发者掌握的故障代码、合同答案、开发证据与会话资料留在维护侧，运行中的 Agent 和 RAG 使用各自的白名单。
+5. **冻结判断依据。** 人工种子表明确两页各应出现哪些编号。修改类记录实际打开的事项与实际提交目标。开发者掌握的故障代码、合同答案、开发证据与会话资料留在维护侧，运行中的 Agent 和 RAG 使用各自的白名单。
 
 ## 6. 已知问题、未验证项与待办
 
@@ -62,15 +82,15 @@
 | --- | --- |
 | 已验证的故障 | 六项均为专门植入：创建提示成功却不保存、同表单重复保存、修改刷新后消失、改错对象、筛选混入、分页重复与遗漏。对应 DEV-01—DEV-06 的完整正常/故障矩阵见 [task.md](../specs/task.md) |
 | 已修复的历史问题 | WSL 浏览器原先中文显示成方框。本项目的字体配置可读取 Windows 已有中文字体，P2.2 截图复测正常 |
-| 已观察的环境提示 | WSL 提示 Windows 的本机代理未在 NAT 模式镜像。本轮只核对本地运行状态。后续如需联网下载，按当时的实际结果处理 |
-| 尚未验证 | 干净机器从零重建、跨进程恢复浏览器、多进程并行调度、项目数据备份恢复、模型账户与额度、RAG 收益、Redis 任务可靠性、开源站适配。已验证本地会话隔离与单进程的双提交观察 |
-| 待办 | 固定脚本与 Agent 共用的浏览器动作及证据接口；正式独立检查器与无证据、半途、误操作等测试；持久化报告 |
+| 已观察的环境提示 | WSL 仍提示 Windows 的本机代理未在 NAT 模式镜像。本轮已用现有本地环境完成实测 |
+| 尚未验证 | 干净机器重建、跨进程恢复浏览器、备份恢复、多进程调度、RAG 效果、开源站适配和最终集表现 |
+| 待办 | P4 整理版本化资料、检索边界和对照案例。备份恢复、队列及最终效果测试按计划接续 |
 
 当前测试范围内，交接记录没有额外确认的正常站故障。上述未验证项和待办需要新的实测证据。
 
 ## 7. 环境、启动与测试
 
-交接时已确认 WSL Ubuntu 在运行，Docker Engine 为 29.9.3，Compose 为 v5.7.0，项目专用 MySQL 容器健康。原 MySQL 和 Redis 容器也显示运行，应用对 Redis 的接入未验证。WSL 的 8072 端口当时没有监听服务。
+上次交接记录的 Docker Engine 为 29.9.3，Compose 为 v5.7.0。本轮在 WSL Ubuntu 的项目专用库实际读写，测试结束后关闭临时练习站。Redis 接入安排在 P5。
 
 - 练习站默认 `127.0.0.1:8072`。项目专用 MySQL 使用 `127.0.0.1:3308`，Compose 项目名 `website-acceptance-p2`，命名卷 `website-acceptance-p2_mysql_data`。原 MySQL 的 3307 与本项目测试库分开。
 - `source scripts/environment.sh` 选择本机 WSL 下的专用环境，默认位于 `~/.local/state/website-acceptance/p2`。依赖与凭据是本机状态，保留该目录与项目数据卷。凭据值留在本机受限配置及运行时，禁止写入交接、Git 或测试证据。
@@ -99,10 +119,27 @@ bash scripts/verify-p23.sh
 
 最后一个命令自行启动和关闭测试页面，包含 Ruff、依赖锁校验、MySQL 实测与浏览器回归，并输出新证据目录。已有页面正在提供服务时，可结束该项目的页面进程或使用 `P2_FIXTURE_PORT` 指定其他本机端口。单独执行无环境标志的 pytest 会跳过集成用例。
 
+复跑包含新建流程的完整检查时，使用 `bash scripts/verify-p23.sh --with-create`。运行单次演示时，先按上文启动练习站，在同项目的另一个 WSL 终端加载 `scripts/environment.sh` 后执行 `uv run --locked acceptance-fixture run-create`。输出给出运行编号和步骤文件。写入答复不明时，同目录还会留下独立查询记录。
+
+复跑至 P2.5 使用 `bash scripts/verify-p23.sh --with-checker`。每次使用新的 `artifacts/p25/run.*` 批次目录。单次运行的命令为 `uv run --locked acceptance-fixture run-case DEV-01`，可追加 `--variant fault` 或 `--exercise partial` 验证另两种结论。
+
+关站后，在 WSL 项目根目录运行以下命令，读取本批正常新建的合同、操作及独立事实，重新得到逐项结论。通过、业务失败、无法判断的退出码依次为 0、1、2。[本例的原始结论](../artifacts/p25/run.nWtTEDH9/acceptance/22da565c-d3f0-4aee-866f-b527211e73b4/result.json)
+
+~~~bash
+source scripts/environment.sh
+uv run --locked acceptance-fixture check-run artifacts/p25/run.nWtTEDH9/acceptance/22da565c-d3f0-4aee-866f-b527211e73b4
+~~~
+
+复跑至 P2.6 时在项目根目录执行 `bash scripts/start-db.sh`、`bash scripts/verify-p23.sh --with-reports`。批次中的 `reports/verification.json` 指向演示报告、复跑与故意损坏的副本。单次运行、重新核验已有报告及以同一设置复跑的入口见[实施计划 P2.6](../specs/plan.md)。旧 P2.5 证据可继续用 `check-run` 离线复核。
+
+直接双击本次运行下的 `report.html` 可查看生成时的结论并核对本地副本。启动 `uv run --locked acceptance-fixture serve-reports` 后，访问本机 8073 的 `/runs/<运行编号>/` 可在每次打开时核验文件。报告服务只读本机验收记录，独立于练习站。
+
+使用 `bash scripts/verify-p23.sh --with-agent` 复跑整套本机检查，模型调用由本机对照服务处理。真实调用先启动练习站，加载 `scripts/environment.sh` 后执行 `uv run --locked acceptance-fixture run-agent DEV-01`。DeepSeek 官方地址、模型名和人民币 5 元单次限额在 WSL 项目状态目录的 `model_config.json` 中，API Key 在同目录的 `model_api_key` 中。两份文件的权限已核对为 `0600`，报告记录用量及估计费用。[实测命令](../specs/plan.md) · [官方定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
+
 ## 8. 下一步与优先级
 
-1. **优先级 1，P2.4 首条路径。** 保留当前工作区，跑一次必要的基线核对。为 DEV-01 做可复用的受限浏览器操作，覆盖打开练习站、观察控件、填写、提交一次和刷新。提交前建立请求观察，记录可匹配的请求与响应、目标、结果和超时，去除凭据。仅使用本地合成会话。
-2. **优先级 2，补足 P2.4 的通用行为。** 扩展到编辑、选择和翻页，检查非法参数、地址越界、定位失败、超时、不同运行隔离。动作层只报告真实发生的操作；通用能力采用显式白名单，DEV-04 的并发提交保留为专门开发场景。
-3. **优先级 3，P2.5 后接 P2.6。** 独立验收器先覆盖 DEV-01 的正常、假成功、未提交三条路径，区分通过、失败和证据不足。之后扩展其余开发场景，再添加可回读的持久报告。完整的 Agent、RAG 和队列仍按 [计划顺序](../specs/plan.md)推进。
+1. P4.1 在用户授权后先登记正常业务资料的版本、来源及允许读取的范围。
+2. P4.2 依计划验证解析、检索和快照，抽查无答案、过期及冲突资料。
+3. 延续同一模型、浏览器动作与验收标准开展开发集对照。[实施计划](../specs/plan.md)
 
 每个工作单元先写完成标准，再实施和实际验证，把结果、证据、失败与下一步记到 task.md。需求和约束变更同步 spec.md，阶段和实施路径变更同步 plan.md。再次换会话时刷新本页的快照。

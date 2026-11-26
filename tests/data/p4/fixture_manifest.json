@@ -1,0 +1,83 @@
+{
+  "documents": [
+    {
+      "id": "historical-export",
+      "version": "1",
+      "path": "historical-export.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.2",
+      "scope": "public",
+      "source": "版本过滤开发对照",
+      "review": "approved",
+      "effective": "2026-11-25"
+    },
+    {
+      "id": "other-site-guide",
+      "version": "1",
+      "path": "other-site-guide.md",
+      "site": "warehouse-demo",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "站点隔离开发对照",
+      "review": "approved",
+      "effective": "2026-11-25"
+    },
+    {
+      "id": "scoped-guide",
+      "version": "1",
+      "path": "scoped-guide.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "staff",
+      "source": "权限隔离开发对照",
+      "review": "approved",
+      "effective": "2026-11-25"
+    },
+    {
+      "id": "draft-appendix",
+      "version": "1",
+      "path": "draft-appendix.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "未审核资料开发对照",
+      "review": "draft",
+      "effective": "2026-11-25"
+    },
+    {
+      "id": "future-appendix",
+      "version": "1",
+      "path": "future-appendix.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "未生效资料开发对照",
+      "review": "approved",
+      "effective": "9999-01-01"
+    },
+    {
+      "id": "current-action-blue",
+      "version": "1",
+      "path": "current-action-blue.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "同版本冲突开发对照甲",
+      "review": "approved",
+      "effective": "2026-11-25",
+      "topic": "training-key"
+    },
+    {
+      "id": "current-action-green",
+      "version": "1",
+      "path": "current-action-green.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "同版本冲突开发对照乙",
+      "review": "approved",
+      "effective": "2026-11-25",
+      "topic": "training-key"
+    }
+  ]
+}

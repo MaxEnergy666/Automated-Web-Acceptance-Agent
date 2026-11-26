@@ -10,8 +10,28 @@ uv pip check --python "$python"
 "$UV_PROJECT_ENVIRONMENT/bin/ruff" check src tests
 
 umask 077
-mkdir -p "$PWD/artifacts/p23"
-P23_EVIDENCE_DIR="$(mktemp -d "$PWD/artifacts/p23/run.XXXXXXXX")"
+stage=p23
+case "${1:-}" in
+    "") ;;
+    --with-create) stage=p24; export P24_E2E=1 ;;
+    --with-checker) stage=p25; export P24_E2E=1 P25_E2E=1 ;;
+    --with-reports) stage=p26; export P24_E2E=1 P25_E2E=1 P26_E2E=1 ;;
+    --with-agent) stage=p3; export P24_E2E=1 P25_E2E=1 P26_E2E=1 P3_E2E=1 ;;
+    --with-rag) stage=p4; export P24_E2E=1 P25_E2E=1 P26_E2E=1 P3_E2E=1 P4_E2E=1 ;;
+    *) echo "Usage: bash scripts/verify-p23.sh [--with-create|--with-checker|--with-reports|--with-agent|--with-rag]" >&2; exit 2 ;;
+esac
+mkdir -p "$PWD/artifacts/$stage"
+P23_EVIDENCE_DIR="$(mktemp -d "$PWD/artifacts/$stage/run.XXXXXXXX")"
+if [[ "$stage" != p23 ]]; then
+    export P24_EVIDENCE_DIR="$P23_EVIDENCE_DIR"
+fi
+if [[ "$stage" == p25 || "$stage" == p26 || "$stage" == p3 || "$stage" == p4 ]]; then
+    export P25_EVIDENCE_DIR="$P23_EVIDENCE_DIR/acceptance"
+    mkdir -p "$P25_EVIDENCE_DIR"
+fi
+if [[ "$stage" == p3 || "$stage" == p4 ]]; then
+    export P3_EVIDENCE_DIR="$P23_EVIDENCE_DIR/agent"
+fi
 port="${P2_FIXTURE_PORT:-8072}"
 export P23_EVIDENCE_DIR P23_E2E=1 P2_E2E=1
 export P2_FIXTURE_URL="http://127.0.0.1:$port"

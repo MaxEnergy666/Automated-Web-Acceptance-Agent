@@ -13,6 +13,7 @@ from sqlalchemy import text
 from acceptance_fixture.conditions import Fault
 from acceptance_fixture.config import connect
 from acceptance_fixture.control import prepare, snapshot
+from acceptance_fixture.paired_fixture import submit_fixture_pair
 
 pytestmark = pytest.mark.skipif(os.environ.get("P23_E2E") != "1", reason="Run scripts/verify-p23.sh")
 
@@ -124,15 +125,7 @@ def verify_creation(page, run_id, before, folder, *, paired=False):
 
         page.on("response", receive)
         try:
-            result = form.evaluate("""async (form) => {
-                const body = new URLSearchParams(new FormData(form)).toString();
-                const submit = () => fetch(form.action, {
-                    method: "POST",
-                    body,
-                    headers: {"Content-Type": "application/x-www-form-urlencoded"}
-                }).then(response => response.status);
-                return Promise.all([submit(), submit()]);
-            }""")
+            result = submit_fixture_pair(form, page.url.removesuffix("/items/new"))
             assert result == [200, 200]
         finally:
             page.remove_listener("response", receive)

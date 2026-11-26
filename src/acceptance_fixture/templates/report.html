@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} · 验收报告</title>
+  <style>
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;color:#23312e;background:#f3f5f2;font:16px/1.65 "Source Sans 3","Microsoft YaHei",sans-serif}
+    header,main,footer{max-width:1080px;margin:auto;padding-inline:clamp(18px,4vw,48px)}header{display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid #ced7d0;padding-block:16px}
+    nav{display:flex;gap:18px;flex-wrap:wrap}a,summary,label.pick{color:#12605a;text-underline-offset:3px}a:hover,summary:hover,label.pick:hover{color:#032f30}
+    h1,h2,h3,p{margin:0}h1{font-size:clamp(30px,5vw,50px);line-height:1.18;font-weight:690;letter-spacing:-.045em}
+    h2{font-size:24px;margin-bottom:12px}h3{font-size:17px}section{margin-block:30px;scroll-margin-top:12px}.lead{margin-top:38px}.meta,small{color:#52625c}small{font-size:13px}
+    .decision{margin-top:22px;padding:16px 20px;border-left:5px solid #42735c;background:#e6efe6}.decision[data-tone=FAIL]{background:#f7e9e4;border-color:#a34933}
+    .decision[data-tone=INCONCLUSIVE],.decision[data-tone=NOT_EVALUATED]{background:#f5efdc;border-color:#967223}.status{font-size:22px;font-weight:700;display:inline-block;margin-right:14px}
+    .decision ul{padding-left:22px;margin:8px 0}.row,.head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}.head{justify-content:space-between}.meta{margin:8px 0 12px}
+    .checks,ol,.files{background:white;border:1px solid #d5dcd6;border-radius:9px;overflow:hidden}.check,li.step,.file{padding:12px 18px;border-bottom:1px solid #e2e7e1}
+    .check:last-child,li.step:last-child,.file:last-child{border:0}.check>summary{display:flex;gap:12px;align-items:baseline;cursor:pointer}.check>summary::before{content:"▸";color:#62756b}.check[open]>summary::before{content:"▾"}
+    .check[open]>summary{margin-bottom:10px}.tag{font-size:13px;font-weight:650;color:#34684a}.tag[data-state=FAIL]{color:#a23f2c}.tag[data-state=INCONCLUSIVE],.tag[data-state=NOT_EVALUATED]{color:#80621a}
+    .comparison{display:grid;grid-template-columns:1fr 1fr;gap:12px}.comparison>div{min-width:0;padding:9px 12px;background:#f4f6f3;border-radius:5px}
+    pre,code{font:13px/1.55 "IBM Plex Mono",Consolas,monospace;overflow-wrap:anywhere}pre{white-space:pre-wrap;max-height:280px;overflow:auto;margin:4px 0}
+    .refs{font-size:14px;margin-top:8px}.refs a{margin-right:12px}ol{list-style:none;margin:0;padding:0}.step{display:grid;grid-template-columns:3em minmax(0,1fr) auto;gap:12px;align-items:baseline}
+    .step:target{background:#edf5ed}.step time{color:#56625c;font-size:13px}.step em{font-style:normal;color:#56625c}.file{display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap}
+    .figure{display:block;margin:14px 0}.figure img{display:block;width:min(100%,680px);height:auto;border:1px solid #d5dcd6;border-radius:6px}
+    .pick{cursor:pointer;text-decoration:underline}#local-files{width:1px;height:1px;opacity:0;position:absolute}.pick:focus-within{outline:2px solid #12605a}
+    dl{display:grid;grid-template-columns:max-content 1fr;gap:5px 16px}dt{color:#58665f}dd{margin:0;overflow-wrap:anywhere}footer{padding-block:16px 30px;border-top:1px solid #ced7d0}
+    @media(max-width:620px){header{align-items:flex-start;flex-direction:column}nav{gap:14px}.comparison{grid-template-columns:1fr}section{margin-block:22px}.step{gap:5px;grid-template-columns:2.3em 1fr auto}}
+  </style>
+</head>
+<body>
+<header><strong>网站自动验收</strong><nav aria-label="报告导航"><a href="#checks">检查结果</a><a href="#steps">操作记录</a><a href="#evidence">证据文件</a></nav></header>
+<main>
+  <section class="lead">
+    <p class="meta">{{ run.case_id }} · 验收报告</p>
+    <h1>{{ title }}</h1>
+    <div class="decision" id="decision" data-tone="{{ 'INCONCLUSIVE' if errors else run.verdict }}">
+      <div class="row"><small id="scope">{{ '当前核验' if live else '生成报告时' }}</small><span class="status" id="display">{{ display }}</span></div>
+      <p id="summary">{{ '原始记录中的结论为“' ~ (run.verdict|label) ~ '”，当前证据不足以支持该结论。' if errors else (run.summary or (run.state|label)) }}</p>
+      {% if run.verdict == 'FAIL' and checks|selectattr('status','equalto','NOT_EVALUATED')|list %}<p>已发现问题，剩余项目未完成。</p>{% endif %}
+      <ul id="issues" {% if not errors %}hidden{% endif %}>{% for name, message in errors.items() %}<li>{{ message }}</li>{% endfor %}</ul>
+    </div>
+    <p class="meta">运行 <code>{{ run.run_id }}</code>{% if parent %} · <a href="{{ parent }}">查看上一次运行</a>{% endif %}</p>
+  </section>
+  <section id="checks">
+    <h2>检查结果</h2>
+    {% if checks %}<div class="checks">{% for c in checks %}
+      <details class="check" {% if c.status in ('FAIL','INCONCLUSIVE') %}open{% endif %}>
+        <summary><strong>{{ c.check_key|label }}</strong>{% set missing = c.refs|selectattr('name','in',errors)|list %}<span class="tag" data-state="{{ 'INCONCLUSIVE' if missing else c.status }}">{{ '证据失效' if missing else (c.status|label) }}</span></summary>
+        {% for difference in c.differences %}<p>{{ difference }}</p>{% endfor %}
+        <div class="comparison"><div><small>预期</small><pre>{{ c.expected|readable }}</pre></div><div><small>实际</small><pre>{{ c.actual|readable }}</pre></div></div>
+        {% if c.reason %}<small>{{ c.reason|label }}</small>{% endif %}
+        <div class="refs">{% for ref in c.refs %}{% if ref.name in errors %}<span>{{ ref.name|label }}（失效）</span>
+          {% elif ref.step %}<a href="#step-{{ ref.step }}">步骤 {{ ref.step }}</a>
+          {% else %}<a href="{{ prefix }}{{ ref.name }}" data-file="{{ ref.name }}">{{ ref.name|label }}</a>{% endif %}{% endfor %}</div>
+      </details>{% endfor %}</div>{% else %}<p>此运行尚无已保存的逐项结论。</p>{% endif %}
+  </section>
+  <section id="steps">
+    <h2>操作记录</h2>
+    {% if steps %}<ol>{% for step in steps %}
+      <li class="step" id="step-{{ step.step_id }}"><small>{{ step.step_id }}</small><div><strong>{{ step.action|label }}</strong> {{ step.target or '' }} {% if step.value is defined %}<em>{{ step.value }}</em>{% endif %}<br><small>{{ step.status|label }}{% if step.reason %} · {{ step.reason|label }}{% endif %}</small></div>
+      <time title="{{ step.started_at }} — {{ step.finished_at }}">{{ step.elapsed_ms }} 毫秒</time></li>
+    {% endfor %}</ol>{% else %}<p>此运行没有浏览器操作。</p>{% endif %}
+  </section>
+  {% if agent_usage %}
+  <section aria-labelledby="model-heading">
+    <h2 id="model-heading">模型运行记录</h2>
+    <p>{{ agent_usage.model }} · {{ agent_usage.call_count }} 次调用 · {{ agent_usage.action_count }} 次浏览器操作</p>
+    {% if agent_usage.reported_usage %}
+    <p>服务返回 {{ agent_usage.calls_with_usage }} 次用量记录。输入 {{ agent_usage.reported_usage.prompt_tokens|default("未报告") }}，输出 {{ agent_usage.reported_usage.completion_tokens|default("未报告") }}。</p>
+    {% else %}<p>本次未收到模型用量数据。</p>{% endif %}
+    {% if agent_usage.cost %}
+    <p>单次费用上限 ¥{{ agent_usage.cost.limit_per_call_cny }}。
+      {% if agent_usage.cost.estimated_total_peak_cny %}按高峰价格估算，已返回用量的 {{ agent_usage.cost.calls_with_estimates }} 次请求合计 ¥{{ agent_usage.cost.estimated_total_peak_cny }}。{% endif %}</p>
+    {% endif %}
+    {% if agent_usage.calls %}<ol>{% for call in agent_usage.calls %}
+      <li class="step"><small>{{ call.number }}</small><div>{{ (call.error or call.action)|label if call.action != "finish" else "交验" }}{% if call.model and call.model != agent_usage.model %}<br><small>{{ call.model }}</small>{% endif %}</div>
+      <span>{% if call.http_status %}HTTP {{ call.http_status }} · {% endif %}{{ call.elapsed_ms }} 毫秒</span></li>
+    {% endfor %}</ol>{% endif %}
+  </section>
+  {% endif %}
+  {% if retrieval %}
+  <section aria-labelledby="retrieval-heading">
+    <h2 id="retrieval-heading">资料检索记录</h2>
+    <p>{{ retrieval.snapshot_id or "检索关闭" }} · {{ retrieval.calls|length }} 次查询</p>
+    {% for call in retrieval.calls %}
+    <details class="check">
+      <summary>{{ call.query }} · {{ {"found":"命中","no_evidence":"无适用资料","conflict":"资料冲突","disabled":"检索关闭","withdrawn":"已撤回","unavailable":"检索不可用"}.get(call.status, call.status) }}</summary>
+      {% for item in call.selected if item.citation in call.delivered_citations %}
+      <p><strong>{{ item.heading }}</strong> · <code>{{ item.citation }}</code></p>
+      <p>{{ item.text }}</p>
+      <small>{{ item.source }}</small>
+      {% endfor %}
+    </details>
+    {% endfor %}
+  </section>
+  {% endif %}
+  <section id="evidence">
+    <div class="head"><h2>证据文件</h2>
+      {% if not live and files %}<label class="pick">核对本地副本<input type="file" id="local-files" webkitdirectory></label>{% endif %}</div>
+    {% if not live and files %}<p class="meta">选择本次运行的文件夹，可重新核对每份证据。</p>{% endif %}
+    <div class="files">{% for file in files %}<div class="file">
+      {% if file.evidence_id in errors %}<strong>{{ file.evidence_id|label }} · 失效</strong>{% else %}<a href="{{ prefix }}{{ file.relative_path }}" data-file="{{ file.relative_path }}">{{ file.evidence_id|label }}</a>{% endif %}
+      <small><code>{{ file.relative_path }}</code> · {{ file.byte_size }} 字节</small></div>{% endfor %}</div>
+    {% if 'page.png' in hashes and 'page.png' not in errors %}<a class="figure" href="{{ prefix }}page.png" data-file="page.png"><img alt="最后一次操作后的练习站页面" src="{{ prefix }}page.png" loading="lazy"></a>{% endif %}
+  </section>
+  <section aria-labelledby="meta-heading"><h2 id="meta-heading">运行信息</h2>
+    <dl><dt>执行状态</dt><dd>{{ run.state|label }}</dd><dt>开始和结束</dt><dd>{{ run.started_at }} — {{ run.finished_at or '进行中' }} UTC</dd>
+      <dt>用例与站点</dt><dd>{{ run.case_version }} · {{ run.site }}</dd><dt>起始数据</dt><dd>{{ run.dataset }}</dd>
+      <dt>检查规则</dt><dd>{{ run.checker_version }}</dd><dt>资料检索</dt><dd>本阶段不适用</dd>
+      {% if live and run.report_error %}<dt>上次保存报告</dt><dd>{{ run.report_error }}</dd>{% endif %}</dl></section>
+</main>
+<footer><small>证据核验时间 {{ generated }}</small></footer>
+{% if not live and files %}
+<script>
+const hashes = {{ hashes|tojson }}, runId = {{ run.run_id|tojson }};
+document.getElementById("local-files").addEventListener("change", async event => {
+  const entries = new Map(Array.from(event.target.files, file => [file.webkitRelativePath, file]));
+  const invalid = [];
+  for (const [name, expected] of Object.entries(hashes)) {
+    const file = entries.get(runId + "/" + name);
+    try {
+      if (!file) throw new Error();
+      const bytes = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      if (Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("") !== expected) throw new Error();
+    } catch { invalid.push(name); }
+  }
+  document.getElementById("scope").textContent = "所选副本";
+  document.getElementById("display").textContent = invalid.length ? "证据失效" : {{ (run.verdict|label)|tojson }};
+  document.getElementById("decision").dataset.tone = invalid.length ? "INCONCLUSIVE" : {{ run.verdict|tojson }};
+  document.getElementById("summary").textContent = invalid.length ? "所选文件夹的证据缺失或内容发生变化。" : {{ (run.summary or '')|tojson }};
+  const list = document.getElementById("issues");
+  list.replaceChildren(...invalid.map(name => { const item = document.createElement("li"); item.textContent = name; return item; }));
+  list.hidden = !invalid.length;
+});
+</script>
+{% endif %}
+</body>
+</html>

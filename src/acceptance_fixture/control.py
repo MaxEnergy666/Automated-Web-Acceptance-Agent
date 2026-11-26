@@ -6,7 +6,10 @@ from sqlalchemy import text
 
 from .conditions import Fault, validate_conditions
 from .config import connect
-from .storage import FIRST_NEW_ITEM, ITEM_COLUMNS, digest_token
+from .readback import snapshot
+from .storage import FIRST_NEW_ITEM, digest_token
+
+__all__ = ["SEED_ITEMS", "Session", "prepare", "snapshot"]
 
 SEED_ITEMS = (
     (101, "撰写说明", "Alpha", "待办", "高"),
@@ -80,18 +83,3 @@ def prepare(
     finally:
         engine.dispose()
     return Session(identifier, token)
-
-
-def snapshot(run_id: str) -> list[dict]:
-    """Read committed fixture facts using the separate read-only account."""
-    identifier = str(UUID(run_id))
-    engine = connect("fixture_check")
-    try:
-        with engine.connect() as connection:
-            rows = connection.execute(
-                text(f"SELECT {ITEM_COLUMNS} FROM items WHERE run_id=:run_id ORDER BY item_no"),
-                {"run_id": identifier},
-            ).mappings().all()
-            return [dict(row) for row in rows]
-    finally:
-        engine.dispose()

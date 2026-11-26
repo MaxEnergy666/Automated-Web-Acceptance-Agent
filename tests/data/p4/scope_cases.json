@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {"id": "old-release-filtered", "query": "ALPHA-93 的旧版纸质周报怎么排版？", "excluded": "historical-export"},
+    {"id": "other-site-filtered", "query": "WAREHOUSE-19 如何整理清单？", "excluded": "other-site-guide"},
+    {"id": "permission-filtered", "query": "STAFF-27 样张如何准备签到名单？", "excluded": "scoped-guide"},
+    {"id": "draft-filtered", "query": "DRAFT-64 用于展示什么？", "excluded": "draft-appendix"},
+    {"id": "not-yet-effective", "query": "FUTURE-53 适用于什么？", "excluded": "future-appendix"}
+  ],
+  "conflict": {
+    "id": "conflicting-current-guide",
+    "query": "TRAIN-217 联调演示按钮应该选什么颜色？",
+    "sources": ["current-action-blue", "current-action-green"]
+  }
+}

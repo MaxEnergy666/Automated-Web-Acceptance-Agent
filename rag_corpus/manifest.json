@@ -1,0 +1,81 @@
+{
+  "documents": [
+    {
+      "id": "create-item",
+      "version": "1",
+      "path": "create-item.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "练习站事项列表与创建事项表单（/、/items/new）",
+      "review": "approved",
+      "effective": "2026-11-26"
+    },
+    {
+      "id": "edit-item",
+      "version": "1",
+      "path": "edit-item.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "练习站事项列表与事项修改表单",
+      "review": "approved",
+      "effective": "2026-11-26"
+    },
+    {
+      "id": "search-filters",
+      "version": "1",
+      "path": "search-filters.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "练习站事项列表的筛选区及正常筛选结果（/）",
+      "review": "approved",
+      "effective": "2026-11-26"
+    },
+    {
+      "id": "paging",
+      "version": "1",
+      "path": "paging.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "练习站事项结果表和分页控件（/）",
+      "review": "approved",
+      "effective": "2026-11-26"
+    },
+    {
+      "id": "item-glossary",
+      "version": "1",
+      "path": "item-glossary.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "练习站列表列名、表单标签及可选值",
+      "review": "approved",
+      "effective": "2026-11-26"
+    },
+    {
+      "id": "site-ui-version",
+      "version": "1",
+      "path": "site-ui-version.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "练习站 fixture-p2.3 正常页面发布记录和界面走查",
+      "review": "approved",
+      "effective": "2026-11-26"
+    },
+    {
+      "id": "error-session",
+      "version": "1",
+      "path": "error-session.md",
+      "site": "fixture",
+      "site_version": "fixture-p2.3",
+      "scope": "public",
+      "source": "练习站通用提示页和表单提示中公开可见的错误说明",
+      "review": "approved",
+      "effective": "2026-11-26"
+    }
+  ]
+}

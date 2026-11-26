@@ -1,6 +1,7 @@
 import json
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from threading import Event, Lock
 from time import monotonic_ns
@@ -9,6 +10,11 @@ from uuid import uuid4
 from .storage import RunScope
 
 PAIR_WINDOW_NS = 2_000_000_000
+DEFAULT_OBSERVATIONS = Path("artifacts/p25/submissions.ndjson")
+
+
+def form_reference(form_id: str) -> str:
+    return sha256(form_id.encode("ascii")).hexdigest()
 
 
 @dataclass

@@ -1,0 +1,112 @@
+{
+  "site": "fixture",
+  "site_version": "fixture-p2.3",
+  "scope": "public",
+  "cases": [
+    {
+      "id": "register-work",
+      "kind": "synonym",
+      "query": "想登记一条新的工作，入口在哪里，填写的名字有什么限制？",
+      "expected_status": "found",
+      "relevant": {"create-item": ["创建事项", "120 个字符"]}
+    },
+    {
+      "id": "complete-existing",
+      "kind": "synonym",
+      "query": "手上这项工作办完了，怎样找对那一行并保存进度的变动？",
+      "expected_status": "found",
+      "relevant": {"edit-item": ["编号", "保存修改"]}
+    },
+    {
+      "id": "joint-conditions",
+      "kind": "synonym",
+      "query": "只看某个项目内还没开始而且优先处理的工作，多种限制一起选会怎样？",
+      "expected_status": "found",
+      "relevant": {"search-filters": ["多个已选条件同时生效"]}
+    },
+    {
+      "id": "literal-title-search",
+      "kind": "keyword",
+      "query": "标题关键字中有 % 或 _ 时，筛选会把百分号和下划线当成什么？",
+      "expected_status": "found",
+      "relevant": {"search-filters": ["百分号和下划线", "按输入字符"]}
+    },
+    {
+      "id": "next-screen",
+      "kind": "synonym",
+      "query": "翻到下一屏以后，原先选的条件还管用吗？页面总量和页码怎么看？",
+      "expected_status": "found",
+      "relevant": {"paging": ["翻页会保留", "页"]}
+    },
+    {
+      "id": "priority-versus-progress",
+      "kind": "keyword",
+      "query": "待办、进行中、已完成分别表示什么？优先级是不是进度？",
+      "expected_status": "found",
+      "relevant": {"item-glossary": ["待办", "进行中", "已完成", "两个不同的字段"]}
+    },
+    {
+      "id": "current-release-link",
+      "kind": "current-version",
+      "query": "fixture-p2.3 中修改链接的可访问名称包含哪些词？",
+      "expected_status": "found",
+      "relevant": {"site-ui-version": ["可访问名称", "编号和标题"]}
+    },
+    {
+      "id": "open-form-by-path",
+      "kind": "path",
+      "query": "/items/new 对应哪个表单？",
+      "expected_status": "found",
+      "relevant": {"create-item": ["/items/new", "创建"], "site-ui-version": ["/items/new", "创建"]}
+    },
+    {
+      "id": "expired-session-401",
+      "kind": "error-code",
+      "query": "401 测试会话不可用，应该怎么恢复？",
+      "expected_status": "found",
+      "relevant": {"error-session": ["401", "重新准备测试会话"]}
+    },
+    {
+      "id": "expired-form-403",
+      "kind": "error-code",
+      "query": "出现 403 表单已失效，接下来该看哪里？",
+      "expected_status": "found",
+      "relevant": {"error-session": ["403", "重新打开"]}
+    },
+    {
+      "id": "already-submitted-409",
+      "kind": "error-code",
+      "query": "409 这张表单已提交过，应该先做什么？",
+      "expected_status": "found",
+      "relevant": {"error-session": ["409", "列表确认已有结果"]}
+    },
+    {
+      "id": "unreported-save",
+      "kind": "reviewed-experience",
+      "query": "操作保存后没有得到响应，还可以怎样核对实际状态？",
+      "expected_status": "found",
+      "relevant": {"error-session": ["看不到响应", "按标题或编号查询"]}
+    },
+    {
+      "id": "unrelated-geology",
+      "kind": "no-answer",
+      "query": "砂岩样品做矿物年代测定需要哪种光谱仪？",
+      "expected_status": "no_evidence",
+      "relevant": {}
+    },
+    {
+      "id": "unsupported-export",
+      "kind": "near-domain-no-answer",
+      "query": "事项列表支持导出 XLSX 到下载目录吗？",
+      "expected_status": "no_evidence",
+      "relevant": {}
+    },
+    {
+      "id": "unsupported-attachments",
+      "kind": "near-domain-no-answer",
+      "query": "创建事项时，单张 PNG 附件的大小限额是多少？",
+      "expected_status": "no_evidence",
+      "relevant": {}
+    }
+  ]
+}
