@@ -34,6 +34,7 @@ def prepare(
     *,
     fault: Fault | None = None,
     observe_pair: bool | None = None,
+    fresh: bool = False,
 ) -> Session:
     """Atomically prepare a new run or reset only the explicitly selected run."""
     identifier = str(UUID(run_id)) if run_id is not None else str(uuid4())
@@ -58,6 +59,8 @@ def prepare(
                     {**params, "fault": selected.value, "observe_pair": paired},
                 )
             else:
+                if fresh:
+                    raise ValueError("This task already has fixture data and cannot be started again")
                 if ((selected is not None and selected != Fault(current.fault))
                     or (observe_pair is not None and observe_pair != bool(current.observe_pair))):
                     raise ValueError("Run conditions are fixed; create a new run to change them")

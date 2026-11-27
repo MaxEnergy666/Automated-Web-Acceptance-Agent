@@ -17,6 +17,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy.exc import SQLAlchemyError
 
 from .conditions import Fault
+from .contracts import SITE_VERSION
 from .observations import PairedSubmissions
 from .storage import (
     PAGE_SIZE,
@@ -136,7 +137,7 @@ def create_app(store: FixtureStore, *, observations: Path | None = None) -> Fast
             store.healthcheck()
         except SQLAlchemyError:
             return JSONResponse({"status": "unavailable"}, status_code=503)
-        return JSONResponse({"status": "ok"})
+        return JSONResponse({"status": "ok"}, headers={"X-Fixture-Version": SITE_VERSION})
 
     @app.get("/", response_class=HTMLResponse)
     def index(

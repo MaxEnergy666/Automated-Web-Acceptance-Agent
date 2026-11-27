@@ -2,21 +2,31 @@
 
 import json
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import text
 
-from .case_files import check_directory, load_json, save_json, save_manifest
+from .case_files import (
+    cancelled_result,
+    check_directory,
+    load_json,
+    save_json,
+    save_manifest,
+)
 from .config import connect
 from .contracts import CHECKER_VERSION
 from .evidence import KINDS, EvidenceError, file_record, reference, verified_bytes
 
-TERMINAL = {"finished", "interrupted", "failed"}
+TERMINAL = {"finished", "interrupted", "failed", "cancelled"}
 
 
 class RecordError(ValueError):
+    pass
+
+
+class RunCancelled(Exception):
     pass
 
 
@@ -49,13 +59,13 @@ class Records:
         with self.engine.connect() as conn:
             return run_row(conn, run_id)
 
-    def register(self, contract, folder, variant, exercise, rerun_of=None, rag_snapshot=None):
+    def register(self, contract, folder, variant, exercise, rerun_of=None, rag_snapshot=None, *, connection=None):
         if folder.name != contract.run_id or folder.resolve().name != contract.run_id or folder.is_symlink():
             raise RecordError("运行目录与编号不符")
         params = {**contract.manifest(), "checker": CHECKER_VERSION, "directory": str(folder.resolve()),
                   "variant": variant, "exercise": exercise, "parent": rerun_of,
                   "rag_snapshot": rag_snapshot or "not_applicable"}
-        with self.engine.begin() as conn:
+        with (nullcontext(connection) if connection is not None else self.engine.begin()) as conn:
             if rerun_of:
                 parent = run_row(conn, rerun_of, lock=True)
                 if (parent["state"] not in TERMINAL or parent["checker_version"] != CHECKER_VERSION
@@ -75,17 +85,20 @@ class Records:
             updated = conn.execute(text("UPDATE acceptance_runs SET state=:state WHERE run_id=:id AND state=:old"),
                                    {"id": run_id, "state": state, "old": previous})
             if updated.rowcount != 1:
+                if run_row(conn, run_id, lock=True)["state"] == "cancel_requested":
+                    raise RunCancelled()
                 raise RecordError("当前状态不允许这次转换")
 
-    def stop(self, run_id, state, reason, summary, folder=None):
-        if state not in ("interrupted", "failed"):
-            raise RecordError("停止运行需要中断或执行失败状态")
+    def stop(self, run_id, state, reason, summary, folder=None, *, check_owner=None, cancel_on_request=False):
+        if state not in ("interrupted", "failed", "cancelled"):
+            raise RecordError("停止运行需要中断、取消或执行失败状态")
         if folder is not None and folder.resolve() != Path(self.get(run_id)["directory"]):
             raise RecordError("中断记录与运行目录不符")
         partial = []
         if folder is not None:
             # These files describe completed actions only. An unsealed candidate verdict cannot be published.
-            names = ["contract.json", "execution.json", "steps.json", "agent.json", "retrieval.json"]
+            names = ["contract.json", "execution.json", "steps.json", "agent.json", "retrieval.json",
+                     "write-observation.json", "after.json"]
             if reason != "missing_evidence":
                 names.extend(["before.json", "page.png", "trace.zip"])
             for name in names:
@@ -94,10 +107,19 @@ class Records:
                 except (EvidenceError, OSError):
                     continue
         with self.engine.begin() as conn:
+            current = run_row(conn, run_id, lock=True)["state"]
+            if check_owner:
+                check_owner(conn)
+            if cancel_on_request and current == "cancel_requested" and state != "cancelled":
+                state, reason, summary = (
+                    "cancelled", "cancelled", "取消已生效。已记录执行情况，网站上已发生的变更不会自动撤销。",
+                )
+            if current in TERMINAL or (state == "cancelled" and current != "cancel_requested"):
+                raise RecordError("当前状态不允许停止运行")
             updated = conn.execute(text("""
                 UPDATE acceptance_runs SET state=:state, reason=:reason, summary=:summary, finished_at=UTC_TIMESTAMP(6)
-                WHERE run_id=:id AND state IN ('queued','running','verifying')
-            """), {"id": run_id, "state": state, "reason": reason, "summary": summary})
+                WHERE run_id=:id AND state=:current
+            """), {"id": run_id, "state": state, "reason": reason, "summary": summary, "current": current})
             if updated.rowcount != 1:
                 raise RecordError("该运行已经结束")
             if partial:
@@ -117,7 +139,7 @@ class Records:
             return datetime.fromisoformat(step[key]).astimezone(UTC).replace(tzinfo=None)
 
         with self.engine.begin() as conn:
-            if run_row(conn, run_id, lock=True)["state"] != "running":
+            if run_row(conn, run_id, lock=True)["state"] not in ("running", "cancel_requested"):
                 raise RecordError("只在实际执行期间登记步骤")
             last = conn.execute(text("SELECT COALESCE(MAX(step_no),0) FROM run_steps WHERE run_id=:id"),
                                 {"id": run_id}).scalar_one()
@@ -130,10 +152,10 @@ class Records:
                    "status": step["status"], "reason": step.get("reason"), "start": utc_value("started_at"),
                    "end": utc_value("finished_at"), "observation": encode(step)})
 
-    def finish(self, folder: Path, result, *, visual_files, interrupted=False):
+    def finish(self, folder: Path, result, *, visual_files, interrupted=False, check_owner=None):
         run_id = folder.name
         run = self.get(run_id)
-        if (run["state"] != "verifying" or Path(run["directory"]) != folder.resolve()
+        if (run["state"] not in ("verifying", "cancel_requested") or Path(run["directory"]) != folder.resolve()
             or result.get("run_id") != run_id or result.get("checker_version") != run["checker_version"]
             or any(result.get(k) != run[k] for k in ("case_id", "case_version", "site", "dataset"))
             or result.get("port") != run["fixture_port"]):
@@ -171,16 +193,22 @@ class Records:
                 raise EvidenceError("数据库中的步骤与证据文件不一致")
         for entry in files:
             verified_bytes(folder, entry)
-        save_json(folder / "result.json", result)
-        if load_json(folder / "result.json") != result:
-            raise EvidenceError("逐项结论未完整保存")
-        files.append(file_record(folder, run_id, "result.json"))
-        save_manifest(folder, files)
-        files.append(file_record(folder, run_id, "manifest.json"))
 
         with self.engine.begin() as conn:
-            if run_row(conn, run_id, lock=True)["state"] != "verifying":
+            current = run_row(conn, run_id, lock=True)["state"]
+            if current not in ("verifying", "cancel_requested"):
                 raise RecordError("运行已结束，无法改写结论")
+            if check_owner:
+                check_owner(conn)
+            cancelled = current == "cancel_requested"
+            if cancelled:
+                result = cancelled_result(result)
+            save_json(folder / "result.json", result)
+            if load_json(folder / "result.json") != result:
+                raise EvidenceError("逐项结论未完整保存")
+            files.append(file_record(folder, run_id, "result.json"))
+            save_manifest(folder, files, purpose="cancelled" if cancelled else "run")
+            files.append(file_record(folder, run_id, "manifest.json"))
             self._save_files(conn, files)
             conn.execute(text("""
                 INSERT INTO check_results (run_id,check_no,check_key,case_version,expected,actual,status,reason)
@@ -195,7 +223,8 @@ class Records:
             conn.execute(text("""
                 UPDATE acceptance_runs SET state=:state, verdict=:verdict, reason=:reason,
                     summary=:summary, finished_at=UTC_TIMESTAMP(6) WHERE run_id=:run_id
-            """), {**result, "state": "interrupted" if interrupted else "finished"})
+            """), {**result, "state": "cancelled" if cancelled else "interrupted" if interrupted else "finished"})
+        return result
 
     def details(self, run_id):
         with self.engine.begin() as conn:

@@ -18,19 +18,25 @@ case "${1:-}" in
     --with-reports) stage=p26; export P24_E2E=1 P25_E2E=1 P26_E2E=1 ;;
     --with-agent) stage=p3; export P24_E2E=1 P25_E2E=1 P26_E2E=1 P3_E2E=1 ;;
     --with-rag) stage=p4; export P24_E2E=1 P25_E2E=1 P26_E2E=1 P3_E2E=1 P4_E2E=1 ;;
-    *) echo "Usage: bash scripts/verify-p23.sh [--with-create|--with-checker|--with-reports|--with-agent|--with-rag]" >&2; exit 2 ;;
+    --with-tasks) stage=p5; export P24_E2E=1 P25_E2E=1 P26_E2E=1 P3_E2E=1 P4_E2E=1 P5_E2E=1 ;;
+    *) echo "Usage: bash scripts/verify-p23.sh [--with-create|--with-checker|--with-reports|--with-agent|--with-rag|--with-tasks] [pytest args]" >&2; exit 2 ;;
 esac
+if (( $# )); then shift; fi
 mkdir -p "$PWD/artifacts/$stage"
 P23_EVIDENCE_DIR="$(mktemp -d "$PWD/artifacts/$stage/run.XXXXXXXX")"
 if [[ "$stage" != p23 ]]; then
     export P24_EVIDENCE_DIR="$P23_EVIDENCE_DIR"
 fi
-if [[ "$stage" == p25 || "$stage" == p26 || "$stage" == p3 || "$stage" == p4 ]]; then
+if [[ "$stage" == p25 || "$stage" == p26 || "$stage" == p3 || "$stage" == p4 || "$stage" == p5 ]]; then
     export P25_EVIDENCE_DIR="$P23_EVIDENCE_DIR/acceptance"
     mkdir -p "$P25_EVIDENCE_DIR"
 fi
-if [[ "$stage" == p3 || "$stage" == p4 ]]; then
+if [[ "$stage" == p3 || "$stage" == p4 || "$stage" == p5 ]]; then
     export P3_EVIDENCE_DIR="$P23_EVIDENCE_DIR/agent"
+fi
+if [[ "$stage" == p5 ]]; then
+    export P5_EVIDENCE_DIR="$P23_EVIDENCE_DIR/tasks"
+    export P5_OBSERVATIONS="$P23_EVIDENCE_DIR/submissions.ndjson"
 fi
 port="${P2_FIXTURE_PORT:-8072}"
 export P23_EVIDENCE_DIR P23_E2E=1 P2_E2E=1
@@ -73,4 +79,4 @@ if ! kill -0 "$server_pid" 2>/dev/null; then
     exit 1
 fi
 
-"$python" -m pytest -q -rA
+"$python" -m pytest -q -rA "$@"

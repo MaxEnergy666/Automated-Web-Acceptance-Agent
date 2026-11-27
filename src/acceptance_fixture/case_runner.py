@@ -17,7 +17,7 @@ from .create_flow import create_form_actions, create_item_steps
 from .evidence import ARCHIVE_VERSION, EvidenceError, file_record
 from .observations import form_reference
 from .readback import read_facts
-from .records import record_store
+from .records import RunCancelled, record_store
 from .reporting import build_report
 from .trace import record_trace
 
@@ -25,6 +25,10 @@ from .trace import record_trace
 VARIANTS = {"DEV-01": Fault.CREATE_NOT_SAVED, "DEV-02": Fault.EDIT_NOT_SAVED,
             "DEV-03": Fault.IGNORE_STATUS, "DEV-04": Fault.DOUBLE_CREATE,
             "DEV-05": Fault.EDIT_WRONG_ITEM, "DEV-06": Fault.REPEAT_PAGE_ITEM}
+
+
+class BrowserInterrupted(RuntimeError):
+    pass
 
 
 def observed_events(path, run_id):
@@ -99,9 +103,8 @@ def run_case(browser, port, case_id, *, output: Path, fault=False, exercise="ful
                          knowledge.snapshot_id if knowledge else None)
         try:
             records.advance(contract.run_id, "running")
-            session = prepare(contract.run_id, fault=VARIANTS[case_id] if fault else Fault.NORMAL,
-                              observe_pair=case_id == "DEV-04")
-            result = execute_case(records, folder, browser, session, contract, exercise, observations, action_ms, agent)
+            result = run_registered_case(records, folder, browser, contract, exercise, observations, action_ms,
+                                         fault=fault, agent=agent)
         except BaseException as error:
             interrupted = isinstance(error, (KeyboardInterrupt, SystemExit))
             reason = "missing_evidence" if isinstance(error, EvidenceError) else "environment_error"
@@ -118,7 +121,16 @@ def run_case(browser, port, case_id, *, output: Path, fault=False, exercise="ful
     return folder, result
 
 
-def execute_case(records, folder, browser, session, contract, exercise, observations, action_ms, agent=None):
+def run_registered_case(records, folder, browser, contract, exercise, observations, action_ms, *,
+                        fault=False, agent=None, managed=None):
+    session = prepare(contract.run_id, fault=VARIANTS[contract.case_id] if fault else Fault.NORMAL,
+                      observe_pair=contract.family == "paired-fixture", fresh=managed is not None)
+    return execute_case(records, folder, browser, session, contract, exercise, observations, action_ms, agent,
+                        managed=managed)
+
+
+def execute_case(records, folder, browser, session, contract, exercise, observations, action_ms, agent=None, *,
+                 managed=None):
     save_json(folder / "contract.json", contract.manifest())
     before = read_facts(session.run_id)
     save_json(folder / "before.json", before)
@@ -130,23 +142,41 @@ def execute_case(records, folder, browser, session, contract, exercise, observat
         agent.start(folder)
     save_json(folder / "execution.json", execution)
     visual_files = {}
+
+    def keep_step(step):
+        steps.append(step)
+        save_json(folder / "steps.json", steps)
+        records.add_step(contract.run_id, step)
+
     try:
         if before["status"] == "ok" and before["rows"] == seed_rows():
             with browser_session(browser, contract.port, session, contract.title, workflow=contract.family,
-                                 action_ms=action_ms, edit_item=101 if agent and contract.family == "edit" else None) as actions:
+                                 action_ms=action_ms, edit_item=101 if agent and contract.family == "edit" else None,
+                                 **({"before_action": managed.before_action} if managed else {})) as actions:
                 page = browser.contexts[-1].pages[0]
                 flow = agent.drive(actions, contract) if agent else drive_case(actions, contract, exercise)
+                cancelled = False
                 with record_trace(page.context, folder), closing(flow):
-                    for step in flow:
-                        steps.append(step)
-                        save_json(folder / "steps.json", steps)
-                        records.add_step(contract.run_id, step)
-                    if steps:
+                    try:
+                        for step in flow:
+                            keep_step(step)
+                        if managed and steps:
+                            for step in managed.continue_readonly(browser, page, actions, steps[-1], agent):
+                                keep_step(step)
+                    except RunCancelled:
+                        cancelled = True
+                    if steps and not page.is_closed():
                         page.screenshot(path=folder / "page.png", full_page=True, timeout=5_000)
                         visual_files["page.png"] = file_record(folder, contract.run_id, "page.png")["sha256"]
                 visual_files["trace.zip"] = file_record(folder, contract.run_id, "trace.zip")["sha256"]
+                if cancelled:
+                    raise RunCancelled()
+                if managed and (page.is_closed() or not browser.is_connected()):
+                    raise BrowserInterrupted("浏览器已断开")
         execution["state"] = "finished"
-    except Error:
+    except Error as error:
+        if managed:
+            raise BrowserInterrupted("浏览器操作或取证中断") from error
         execution["state"] = "interrupted"
     finally:
         if execution["state"] == "running":
@@ -162,7 +192,10 @@ def execute_case(records, folder, browser, session, contract, exercise, observat
         save_json(folder / "execution.json", execution)
     if contract.family == "paired-fixture":
         save_json(folder / "pair.json", observed_events(observations, session.run_id))
-    if steps and steps[-1]["action"] in ("submit", "pair") and steps[-1]["status"] == "uncertain":
+    if managed:
+        managed.capture_effects()
+        managed.checkpoint()
+    elif steps and steps[-1]["action"] in ("submit", "pair") and steps[-1]["status"] == "uncertain":
         # Reconcile a possible side effect once. This separate reading cannot complete a missing trigger.
         save_json(folder / "write-observation.json", read_facts(session.run_id))
 
@@ -173,5 +206,5 @@ def execute_case(records, folder, browser, session, contract, exercise, observat
 
     records.advance(contract.run_id, "verifying")
     result = check_directory(folder, read_after=read_after)
-    records.finish(folder, result, visual_files=visual_files, interrupted=execution["state"] == "interrupted")
-    return result
+    return records.finish(folder, result, visual_files=visual_files, interrupted=execution["state"] == "interrupted",
+                          **({"check_owner": managed.guard.check} if managed else {}))

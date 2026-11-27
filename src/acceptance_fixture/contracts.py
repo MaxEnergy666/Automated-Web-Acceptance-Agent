@@ -15,6 +15,7 @@ SEED = (
 FILTERS = {"project": "Alpha", "status": "待办", "priority": "高"}
 FILTER_PAGES = [[101, 105], [107, 108]]
 CHECKER_VERSION = "p2.5-1"
+SITE_VERSION = "fixture-p2.3"
 
 
 def seed_rows():
@@ -28,12 +29,12 @@ class Contract:
     port: int
     case_version: str = "dev-1"
     dataset: str = "SEED-DEV-01"
-    site: str = "fixture-p2.3"
+    site: str = SITE_VERSION
 
     def __post_init__(self):
         if (self.case_id not in FAMILIES or str(UUID(self.run_id)) != self.run_id
             or type(self.port) is not int or not 1 <= self.port <= 65535
-            or (self.case_version, self.dataset, self.site) != ("dev-1", "SEED-DEV-01", "fixture-p2.3")):
+            or (self.case_version, self.dataset, self.site) != ("dev-1", "SEED-DEV-01", SITE_VERSION)):
             raise ValueError("Unknown or invalid frozen contract")
 
     @property

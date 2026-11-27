@@ -37,6 +37,11 @@ def save_manifest(folder, files, *, purpose="run"):
         raise EvidenceError("证据清单未完整保存")
 
 
+def cancelled_result(result):
+    return {**result, "verdict": "INCONCLUSIVE", "reason": "cancelled",
+            "summary": "运行已取消。已完成的检查仍可查看，网站上已发生的变更不会自动撤销。"}
+
+
 def check_directory(folder: Path, *, read_after=None):
     try:
         manifest = load_json(folder / "contract.json")
@@ -77,6 +82,8 @@ def check_archive(folder: Path):
         if not required <= seen:
             raise EvidenceError("证据清单缺少必要文件")
         result = check_directory(folder)
+        if manifest.get("purpose") == "cancelled":
+            result = cancelled_result(result)
         if result != load_json(folder / "result.json"):
             raise EvidenceError("已保存结论与当时的证据不一致")
         return result

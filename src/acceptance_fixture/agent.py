@@ -24,6 +24,7 @@ from .browser import (
 from .case_files import save_json
 from .model import MAX_OUTPUT_TOKENS, PRICING_DATE, TOKEN_FIELDS, ModelFailure, Reply
 from .rag_integration import GUIDANCE, LOOKUP_TOOL
+from .records import RunCancelled
 
 AGENT_VERSION = "p3-3"
 MAX_CALLS = 8
@@ -216,11 +217,12 @@ def tool_feedback(messages, call_id, action, step):
 
 
 class AgentRun:
-    def __init__(self, model, limits: AgentLimits, cancel_file: Path | None = None, *, knowledge=None):
+    def __init__(self, model, limits: AgentLimits, cancel_file: Path | None = None, *, knowledge=None, checkpoint=None):
         self.model = model
         self.limits = limits
         self.cancel_file = cancel_file
         self.knowledge = knowledge
+        self.checkpoint = checkpoint
         self.actions = 0
         self.calls = []
         self.stop = "not_started"
@@ -261,6 +263,12 @@ class AgentRun:
         save_json(self.folder / "agent.json", record)
 
     def check_time_and_cancel(self):
+        if self.checkpoint is not None:
+            try:
+                self.checkpoint()
+            except RunCancelled:
+                self.stop = "cancelled"
+                return False
         if self.knowledge and not self.knowledge.allowed():
             self.stop = "rag_withdrawn"
             return False
@@ -383,6 +391,9 @@ class AgentRun:
                             and step.get("page", {}).get("path") == "/"):
                             finish_only = True
                     tool_feedback(messages, reply.call.call_id, action, step)
+        except RunCancelled:
+            self.stop = "cancelled"
+            raise
         finally:
             if self.stop == "running":
                 self.stop = "interrupted"

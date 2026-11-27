@@ -1,6 +1,18 @@
 name: website-acceptance-p2
 
 services:
+  redis:
+    profiles: [tasks]
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 128mb, --maxmemory-policy, noeviction]
+    ports:
+      - "127.0.0.1:${ACCEPTANCE_REDIS_PORT:-6382}:6379"
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
   mysql:
     image: ${ACCEPTANCE_MYSQL_IMAGE:-mysql:8.4.13}
     environment:

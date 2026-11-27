@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from collections.abc import Iterable
 from contextlib import ExitStack
 from dataclasses import asdict
@@ -206,6 +207,82 @@ def verdict_exit(result):
     return {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}[result["verdict"]]
 
 
+def task_cli(commands, cases):
+    server = commands.add_parser("serve-tasks", help="Run the local task API and dispatch pending tasks")
+    server.add_argument("--port", type=port_number, default=8074)
+    server.add_argument("--fixture-port", type=port_number, default=8072)
+    server.add_argument("--root", type=Path, default=Path("artifacts/p5/jobs"))
+    worker = commands.add_parser("task-worker", help="Run one serial acceptance worker in Linux/WSL")
+    worker.add_argument("--observations", type=Path, help="Same paired observation file as the fixture")
+    worker.add_argument("--no-query-cache", action="store_true")
+    for command in (server, worker):
+        command.add_argument("--redis-port", type=port_number, default=os.getenv("ACCEPTANCE_REDIS_PORT", "6382"))
+        command.add_argument("--rag-root", type=Path)
+
+    task = commands.add_parser("task", help="Submit or inspect tasks through the local task API")
+    task.add_argument("--port", type=port_number, default=8074)
+    operation = task.add_subparsers(dest="operation", required=True)
+    submit = operation.add_parser("submit")
+    submit.add_argument("case_id", choices=tuple(cases))
+    submit.add_argument("--executor", choices=("script", "agent"), default="script")
+    submit.add_argument("--variant", choices=("normal", "fault"), default="normal")
+    submit.add_argument("--rag", choices=("off", "baseline", "on"), default="off")
+    submit.add_argument("--rag-snapshot")
+    submit.add_argument("--reference-question", default="")
+    for name in ("get", "evidence", "cancel", "rerun"):
+        operation.add_parser(name).add_argument("run_id")
+
+
+def task_command(args, parser):
+    if args.command == "task":
+        import httpx
+
+        with httpx.Client(base_url=f"http://127.0.0.1:{args.port}", timeout=10, trust_env=False) as client:
+            request = None
+            if args.operation == "submit":
+                method, path = "POST", "/tasks"
+                request = {key: getattr(args, key) for key in (
+                    "case_id", "executor", "variant", "rag", "rag_snapshot", "reference_question",
+                )}
+            else:
+                from .task_store import TaskNotFound, task_id
+
+                try:
+                    path = f"/tasks/{task_id(args.run_id)}"
+                except TaskNotFound as error:
+                    parser.error(str(error))
+                if args.operation != "get":
+                    path += f"/{args.operation}"
+                method = "POST" if args.operation in ("cancel", "rerun") else "GET"
+            try:
+                response = client.request(method, path, json=request)
+                payload = response.json()
+            except (httpx.HTTPError, ValueError):
+                parser.error("无法读取本机任务服务，请检查启动状态")
+            if response.is_error:
+                parser.error(str(payload.get("detail", response.status_code)))
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
+    from .observations import DEFAULT_OBSERVATIONS
+    from .task_queue import TaskSettings, serve_worker
+
+    if args.command == "serve-tasks":
+        import uvicorn
+
+        from .task_api import create_task_app
+
+        settings = TaskSettings(redis_port=args.redis_port, fixture_port=args.fixture_port,
+                                root=args.root, rag_root=args.rag_root)
+        uvicorn.run(create_task_app(settings), host="127.0.0.1", port=args.port)
+    else:
+        if os.name != "posix":
+            parser.error("请在 WSL/Linux 中启动任务进程")
+        settings = TaskSettings(redis_port=args.redis_port, rag_root=args.rag_root,
+                                observations=args.observations or DEFAULT_OBSERVATIONS, cache=not args.no_query_cache)
+        serve_worker(settings)
+
+
 def main() -> None:
     from .contracts import FAMILIES
 
@@ -277,6 +354,7 @@ def main() -> None:
         command.add_argument("--rag-root", type=Path)
     reports = commands.add_parser("serve-reports", help="Serve verified reports on a separate loopback port")
     reports.add_argument("--port", type=port_number, default=8073)
+    task_cli(commands, FAMILIES)
     args = parser.parse_args()
 
     if args.command == "serve":
@@ -332,6 +410,8 @@ def main() -> None:
         raise SystemExit(verdict_exit(result))
     elif args.command.startswith("rag-"):
         raise SystemExit(rag_command(args, commands.choices[args.command]))
+    elif args.command in ("serve-tasks", "task-worker", "task"):
+        task_command(args, commands.choices[args.command])
     elif args.command in ("run-case", "run-agent", "rerun"):
         raise SystemExit(run_case_command(args, commands.choices[args.command]))
     else:

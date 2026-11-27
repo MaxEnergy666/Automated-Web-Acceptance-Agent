@@ -75,11 +75,12 @@ def prepare_lexical(root, chunks, as_of):
 
 
 class RagStore:
-    def __init__(self, root: Path, embedder=None):
+    def __init__(self, root: Path, embedder=None, *, query_cache=None):
         self.root = Path(root).resolve()
         self.snapshots = self.root / "snapshots"
         self.snapshots.mkdir(parents=True, exist_ok=True)
         self.embedder = embedder if embedder is not None else LocalEmbedder()
+        self.query_cache = query_cache
         self._cache = OrderedDict()
         self._cache_lock = Lock()
         with self.catalog() as db:
@@ -310,12 +311,19 @@ class RagSession:
         path = self._base / "lexical" / group_key(tuple(self._filters.values()))
         return LexicalIndex(self._eligible, path)
 
-    def _rank(self, query, mode):
+    def _rank(self, query, mode, key):
         dense, lexical = [], []
         lexical_allowed = set()
+        cache_status = "unused"
         if self._eligible and mode in ("dense", "hybrid"):
-            vector, = self.store.embedder.query_embed(query)
-            vector = embedding_vector(vector, self.store.embedder.dimension)
+            embedder = self.store.embedder
+            cache = self.store.query_cache
+            vector, cache_status = cache.get(key, embedder.dimension) if cache else (None, "disabled")
+            if vector is None:
+                embedded, = embedder.query_embed(query)
+                vector = embedding_vector(embedded, embedder.dimension)
+                if cache and cache_status != "unavailable":
+                    cache.put(key, vector)
             with self.store.catalog() as db:
                 db.execute("BEGIN IMMEDIATE")
                 self.store._resolve(db, self.snapshot_id)
@@ -328,7 +336,7 @@ class RagSession:
         return {
             "dense": evidence_rows(dense, self._eligible, minimum=DENSE_CUTOFF),
             "lexical": evidence_rows(lexical, self._eligible, minimum=0, allowed=lexical_allowed),
-        }
+        }, cache_status
 
     def retrieve(self, query, mode="hybrid"):
         started = monotonic()
@@ -338,12 +346,14 @@ class RagSession:
             raise RagError("资料检索方式须为 dense、lexical 或 hybrid")
         normalized = " ".join(unicodedata.normalize("NFKC", query).casefold().split())
         self.check_active()
-        key = (self.snapshot_id, tuple(self._filters.values()), self.store.embedder.name, INDEX_VERSION, mode, normalized)
+        embedder = self.store.embedder
+        key = (self.snapshot_id, tuple(self._filters.values()), embedder.name, getattr(embedder, "release", None),
+               embedder.dimension, INDEX_VERSION, mode, normalized)
         out = self.store.cached(key)
         cache_hit = out is not None
         if not cache_hit:
             try:
-                candidates = self._rank(normalized, mode)
+                candidates, cache_status = self._rank(normalized, mode, key)
             except RagError:
                 raise
             except Exception as exc:
@@ -366,4 +376,6 @@ class RagSession:
             }
             self.store.remember(key, out)
         self.check_active()
-        return {**out, "query": query, "cache_hit": cache_hit, "duration_ms": round((monotonic() - started) * 1000, 2)}
+        return {**out, "query": query, "cache_hit": cache_hit,
+                **({"query_cache": "memory" if cache_hit else cache_status} if self.store.query_cache else {}),
+                "duration_ms": round((monotonic() - started) * 1000, 2)}

@@ -90,7 +90,7 @@ class ActionStopped(Exception):
 
 class BrowserActions:
     def __init__(self, page: Page, origin: str, run_id: str, title: str, action_ms: int, workflow: str,
-                 edit_item: int | None = None):
+                 edit_item: int | None = None, before_action=None):
         self._page = page
         self._origin = origin
         self._run_id = run_id
@@ -101,6 +101,7 @@ class BrowserActions:
         self._attempted_submit = False
         self._workflow = workflow
         self._edit_item = edit_item
+        self._before_action = before_action
         self._post_url = ""
         self._posts_left = 0
         self._pair_active = False
@@ -206,7 +207,7 @@ class BrowserActions:
             if matches:
                 item["fields"] = {key: fields[key][0] for key in PUBLIC_FIELDS
                                   if len(fields.get(key, [])) == 1}
-            if paired:
+            if paired or (self._before_action is not None and not editing):
                 from .observations import form_reference
 
                 form_id = fields.get("submission_id", [""])[0].partition(".")[0]
@@ -349,6 +350,8 @@ class BrowserActions:
                 raise ActionStopped("invalid_value")
             if self._readable():
                 step["page_path"] = urlsplit(self._page.url).path
+            if self._before_action is not None:
+                self._before_action(step)
             self._perform(action, target, value, step)
             if capture and "page" not in step and self._readable():
                 step["page"] = self._facts()
@@ -379,7 +382,7 @@ class BrowserActions:
 @contextmanager
 def browser_session(browser: Browser, port: int, session: Session, title: str, *,
                     action_ms: int = ACTION_MS, workflow: str = "create",
-                    edit_item: int | None = None) -> Iterator[BrowserActions]:
+                    edit_item: int | None = None, before_action=None) -> Iterator[BrowserActions]:
     """The controller binds a fresh tab to a synthetic session and a single registered port."""
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Invalid fixture port")
@@ -393,6 +396,7 @@ def browser_session(browser: Browser, port: int, session: Session, title: str, *
     try:
         context.add_cookies([{"name": "fixture_session", "value": session.token,
                               "url": origin + "/", "httpOnly": True, "sameSite": "Strict"}])
-        yield BrowserActions(context.new_page(), origin, session.run_id, title, action_ms, workflow, edit_item)
+        yield BrowserActions(context.new_page(), origin, session.run_id, title, action_ms, workflow,
+                             edit_item, before_action)
     finally:
         context.close()

@@ -72,11 +72,13 @@ compose=(docker compose --project-directory "$project_dir"
   --project-name website-acceptance-p2 --file "$project_dir/compose.yaml")
 "${compose[@]}" up --detach --wait --wait-timeout 240 mysql
 "${compose[@]}" exec -T mysql bash -s <"$project_dir/infra/mysql/001-p23.sh"
-"${compose[@]}" exec -T mysql bash -c '
-  set +x
-  exec mysql --defaults-extra-file=<(printf "[client]\nuser=root\npassword=%s\n" "$(</run/secrets/mysql_root)") \
-    --protocol=socket --host=localhost --default-character-set=utf8mb4 --batch
-' <"$project_dir/infra/mysql/002-p26.sql"
+for migration in 002-p26.sql 003-p5.sql; do
+  "${compose[@]}" exec -T mysql bash -c '
+    set +x
+    exec mysql --defaults-extra-file=<(printf "[client]\nuser=root\npassword=%s\n" "$(</run/secrets/mysql_root)") \
+      --protocol=socket --host=localhost --default-character-set=utf8mb4 --batch
+  ' <"$project_dir/infra/mysql/$migration"
+done
 flock --unlock 9
 exec 9>&-
 

@@ -28,6 +28,7 @@ LABELS = {
     "invalid_case": "用例不符", "missing_evidence": "缺少证据", "agent_action_error": "操作有误",
     "environment_error": "运行环境异常", "product_defect": "网站结果有误",
     "queued": "等待执行", "running": "执行中", "verifying": "核验中", "finished": "已完成",
+    "cancel_requested": "正在取消", "worker_lost": "执行进程失联",
     "interrupted": "已中断", "failed": "执行失败", "ok": "完成", "uncertain": "待确认",
     "open": "打开页面", "observe": "查看页面", "click": "点击", "fill": "填写", "select": "选择",
     "submit": "提交", "pair": "连续提交", "filter": "筛选", "refresh": "刷新",
@@ -85,7 +86,7 @@ def report_view(records, run_id, directory=None, *, live=False):
     if folder.name != run_id or folder.is_symlink() or folder.resolve().name != run_id:
         raise RecordError("报告目录与运行编号不符")
     errors = {}
-    agent_usage = retrieval = None
+    agent_usage = retrieval = write_effects = None
     for entry in data["files"]:
         try:
             contents = verified_bytes(folder, entry)
@@ -93,18 +94,23 @@ def report_view(records, run_id, directory=None, *, live=False):
                 agent_usage = json.loads(contents)
             if entry["evidence_id"] == "retrieval.json":
                 retrieval = json.loads(contents)
+            if entry["evidence_id"] == "write-observation.json":
+                observed = json.loads(contents)
+                if isinstance(observed, dict) and "phase" in observed:
+                    write_effects = observed
         except (OSError, ValueError) as error:
             errors[entry["evidence_id"]] = str(error) if isinstance(error, EvidenceError) else "文件不可读取"
-    display = "证据失效" if errors else LABELS[run["verdict"]]
-    if not errors and run["verdict"] == "NOT_EVALUATED" and run["state"] != "finished":
-        display = LABELS[run["state"]]
+    recorded_display = LABELS[run["verdict"]]
+    if run["state"] == "cancelled" or (run["verdict"] == "NOT_EVALUATED" and run["state"] != "finished"):
+        recorded_display = LABELS[run["state"]]
     parent = None
     if run["rerun_of"]:
         old = records.get(run["rerun_of"])
         parent = f"/runs/{run['rerun_of']}/" if live else Path(
             os.path.relpath(Path(old["directory"]) / "report.html", folder)).as_posix()
-    return {**data, "folder": folder, "errors": errors, "display": display, "agent_usage": agent_usage,
-            "retrieval": retrieval,
+    return {**data, "folder": folder, "errors": errors, "display": "证据失效" if errors else recorded_display,
+            "recorded_display": recorded_display, "agent_usage": agent_usage,
+            "retrieval": retrieval, "write_effects": write_effects,
             "title": TITLES[run["case_id"]],
             "live": live, "parent": parent, "prefix": "files/" if live else "",
             "generated": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
@@ -142,13 +148,14 @@ def build_report(records, run_id, directory=None):
             "invalid_evidence": list(view["errors"])}
 
 
-def create_report_app():
+def create_report_app(*, lifespan=None, documentation=False):
     from fastapi import FastAPI, HTTPException
     from fastapi.responses import HTMLResponse, Response
 
     from .records import record_store
 
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(docs_url="/docs" if documentation else None, redoc_url=None, lifespan=lifespan,
+                  openapi_url="/openapi.json" if documentation else None)
     headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
     @app.get("/runs/{run_id}/")

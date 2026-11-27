@@ -56,10 +56,24 @@
   <section id="steps">
     <h2>操作记录</h2>
     {% if steps %}<ol>{% for step in steps %}
-      <li class="step" id="step-{{ step.step_id }}"><small>{{ step.step_id }}</small><div><strong>{{ step.action|label }}</strong> {{ step.target or '' }} {% if step.value is defined %}<em>{{ step.value }}</em>{% endif %}<br><small>{{ step.status|label }}{% if step.reason %} · {{ step.reason|label }}{% endif %}</small></div>
+      <li class="step" id="step-{{ step.step_id }}"><small>{{ step.step_id }}</small><div><strong>{{ step.action|label }}</strong> {{ step.target or '' }} {% if step.value is defined %}<em>{{ step.value }}</em>{% endif %}<br><small>{{ step.status|label }}{% if step.reason %} · {{ step.reason|label }}{% endif %}{% if step.source == 'read_only_recovery' %} · 只读接续{% endif %}</small></div>
       <time title="{{ step.started_at }} — {{ step.finished_at }}">{{ step.elapsed_ms }} 毫秒</time></li>
     {% endfor %}</ol>{% else %}<p>此运行没有浏览器操作。</p>{% endif %}
   </section>
+  {% if write_effects %}
+  <section aria-labelledby="write-heading">
+    <h2 id="write-heading">网站改动核对</h2>
+    {% if write_effects.status == 'ok' %}
+    <p>只读查询时已新增 {{ write_effects.added|length }} 条，修改 {{ write_effects.changed|length }} 条，移除 {{ write_effects.removed|length }} 条。</p>
+    {% else %}<p>只读查询不可用，无法确认网站改动。</p>{% endif %}
+    {% if write_effects.unrecorded_steps %}<p>有已获准发出但缺少完成记录的写入。以上查询反映核对时的状态。</p>{% endif %}
+    {% if write_effects.recovery %}
+      {% if write_effects.recovery.decision == 'read_only' %}<p>已独立核对同一张表单的保存结果。后续只允许查看，没有再次提交。</p>
+      {% else %}<p>未满足接续条件，已停止，未再次提交。</p>{% endif %}
+    {% endif %}
+    <a href="{{ prefix }}write-observation.json" data-file="write-observation.json">查看写入核对记录</a>
+  </section>
+  {% endif %}
   {% if agent_usage %}
   <section aria-labelledby="model-heading">
     <h2 id="model-heading">模型运行记录</h2>
@@ -83,7 +97,7 @@
     <p>{{ retrieval.snapshot_id or "检索关闭" }} · {{ retrieval.calls|length }} 次查询</p>
     {% for call in retrieval.calls %}
     <details class="check">
-      <summary>{{ call.query }} · {{ {"found":"命中","no_evidence":"无适用资料","conflict":"资料冲突","disabled":"检索关闭","withdrawn":"已撤回","unavailable":"检索不可用"}.get(call.status, call.status) }}</summary>
+      <summary>{{ call.query }} · {{ {"found":"命中","no_evidence":"无适用资料","conflict":"资料冲突","disabled":"检索关闭","withdrawn":"已撤回","unavailable":"检索不可用"}.get(call.status, call.status) }}{% if call.query_cache == 'hit' %} · 命中查询缓存{% endif %}</summary>
       {% for item in call.selected if item.citation in call.delivered_citations %}
       <p><strong>{{ item.heading }}</strong> · <code>{{ item.citation }}</code></p>
       <p>{{ item.text }}</p>
@@ -105,7 +119,7 @@
   <section aria-labelledby="meta-heading"><h2 id="meta-heading">运行信息</h2>
     <dl><dt>执行状态</dt><dd>{{ run.state|label }}</dd><dt>开始和结束</dt><dd>{{ run.started_at }} — {{ run.finished_at or '进行中' }} UTC</dd>
       <dt>用例与站点</dt><dd>{{ run.case_version }} · {{ run.site }}</dd><dt>起始数据</dt><dd>{{ run.dataset }}</dd>
-      <dt>检查规则</dt><dd>{{ run.checker_version }}</dd><dt>资料检索</dt><dd>本阶段不适用</dd>
+      <dt>检查规则</dt><dd>{{ run.checker_version }}</dd><dt>资料检索</dt><dd>{{ retrieval.snapshot_id if retrieval and retrieval.snapshot_id else '未使用资料快照' }}</dd>
       {% if live and run.report_error %}<dt>上次保存报告</dt><dd>{{ run.report_error }}</dd>{% endif %}</dl></section>
 </main>
 <footer><small>证据核验时间 {{ generated }}</small></footer>
@@ -124,7 +138,7 @@ document.getElementById("local-files").addEventListener("change", async event =>
     } catch { invalid.push(name); }
   }
   document.getElementById("scope").textContent = "所选副本";
-  document.getElementById("display").textContent = invalid.length ? "证据失效" : {{ (run.verdict|label)|tojson }};
+  document.getElementById("display").textContent = invalid.length ? "证据失效" : {{ recorded_display|tojson }};
   document.getElementById("decision").dataset.tone = invalid.length ? "INCONCLUSIVE" : {{ run.verdict|tojson }};
   document.getElementById("summary").textContent = invalid.length ? "所选文件夹的证据缺失或内容发生变化。" : {{ (run.summary or '')|tojson }};
   const list = document.getElementById("issues");

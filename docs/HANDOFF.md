@@ -1,11 +1,11 @@
 # 网站自动验收开发交接
 
-> 交接日期 2026-11-27（Asia/Shanghai）。P4 已完成版本化资料检索、原文引用及真实模型开发对照。下一阶段为 P5。[任务记录](../specs/task.md) · [验收规范](../specs/spec.md) · [实施计划](../specs/plan.md) · [RAG 设计与实测](RAG_DESIGN.md)
+> 交接版本 0.17｜交接日期 2026-11-27（Asia/Shanghai）。P4 已获用户审核，P5 已完成本机开发验证，P6 暂缓（未开始）。[任务记录](../specs/task.md) · [验收规范](../specs/spec.md) · [实施计划](../specs/plan.md) · [RAG 设计与实测](RAG_DESIGN.md)
 
 ## 1. 从哪里接手
 
 - Windows 项目根目录为 `D:\Desktop\网站自动验收`，从 WSL 使用 `/mnt/d/Desktop/网站自动验收`。打开这份现有工作区。
-- P4 续接时，当前提交为 `3083a6b`，在同一工作区完成实测和记录。
+- 一致性复核时 `main` 的最新提交为 `de9d42a`。P5 的已验证实现及测试仍在该工作区，包含未提交和未跟踪文件。
 - 新会话先看 `git status --short --branch --untracked-files=all`，保留修改和未跟踪文件。本机运行证据保存在 `artifacts/`，Git 忽略该目录。
 - 读完本页后，依次读任务状态、当前阶段计划和用例合同。当前用户指令、实际工作区与运行结果优先于历史记录。[任务状态](../specs/task.md) · [当前阶段计划](../specs/plan.md) · [用例合同](../specs/spec.md)
 
@@ -23,7 +23,8 @@
 | 已用并验证 | P2.6 逐步保存运行、步骤、判定和证据关联。从验收库重建 HTML 报告，核对文件内容，支持用同一组起始数据关联复跑 |
 | 已用并验证 | P3 单 Agent，LangGraph 1.2.24、HTTPX 0.28.1 与 DeepSeek 官方工具调用，沿用 P2 浏览器操作、验收和报告 |
 | 已用并验证 | P4 本机中文模型 BGE、Qdrant 本地持久索引、jieba 与 BM25。资料版本、引用与网页运行关联保存 |
-| 规划 | P5 Redis/Celery；P6 对照评估，P7 固定版本开源站，P9 可选展示前端 |
+| 已用并验证 | P5 本机 FastAPI 任务接口、专用 Redis 7.4.12 和 Celery 5.7.0 串行执行。运行状态、执行权和取消由 MySQL 管理 |
+| 后续阶段 | P6 正式比较暂缓，P7 开源站适配与 P8 复跑交付待开展，P9 为可选前端 |
 
 ## 3. 系统架构与关键文件
 
@@ -31,9 +32,11 @@
 
 控制端逐步保存真实操作。独立验收器只接收冻结合同、本次操作记录和只读事实，先确认目标及触发条件，再逐项比较。验收库保存运行及其前次编号、步骤、逐项结论、文件与检查之间的关联。本地文件含浏览器轨迹、截图、独立事实及清单。报告服务使用单独的本机端口。
 
-P3 模型在受限工具中选择下一步，只接收公开目标和可见业务信息。每次请求先通过本机 5 元费用检查，调用后保存模型名、用量、耗时和许可结果。实际提交并刷新列表后，模型只可交验。
+P3 模型在受限工具中选择下一步，只接收公开目标和可见业务信息。本机配好的 DeepSeek 在每次请求前执行 5 元费用上界检查，调用后保存模型名、用量、耗时和许可结果。实际提交并刷新列表后，模型只可交验。
 
-P4 在相同操作和验收边界内加入按需查找。每次网页运行绑定资料快照，保存检索候选及实际提供给模型的引用。资料更替后，旧报告仍可查阅。在禁止使用的资料撤回后，运行和复跑都会检查快照状态。
+P4 在相同操作和验收边界内加入按需查找。开启检索的运行绑定资料快照，保存候选及实际提供给模型的引用。资料更替后，旧报告仍可查阅。在禁止使用的资料撤回后，运行和复跑都会检查快照状态。
+
+P5 任务入口先保存运行及待投递记录，再将编号送给单个执行进程。每个浏览器动作授权后先登记意图，完成后写入步骤。取消时保留已取到的证据及已知的写入结果。执行进程或浏览器失联后，通过关联新编号重跑。
 
 | 文件 | 作用 |
 | --- | --- |
@@ -57,6 +60,8 @@ P4 在相同操作和验收边界内加入按需查找。每次网页运行绑�
 | [P2.1 数据库测试](../tests/test_p21_database.py) / [P2.2 浏览器回归](../tests/test_p22_browser.py) / [P2.3 对照测试](../tests/test_p23_cases.py) | 分别验证读写权限、正常站和隔离、六组故障对照及边界 |
 | [agent.py](../src/acceptance_fixture/agent.py) / [model.py](../src/acceptance_fixture/model.py) / [P3 实测](../tests/test_p3_agent.py) | 单模型决策、工具校验、读取重试、取消、费用上限及运行记录 |
 | [资料清单](../rag_corpus/manifest.json) / [rag.py](../src/acceptance_fixture/rag.py) / [P4 实测](RAG_DESIGN.md) | 审核资料、索引发布与撤回、来源引用和有无检索对照 |
+| [task_api.py](../src/acceptance_fixture/task_api.py) / [task_queue.py](../src/acceptance_fixture/task_queue.py) / [task_store.py](../src/acceptance_fixture/task_store.py) / [003-p5.sql](../infra/mysql/003-p5.sql) | 本机任务入口、Redis 投递、领取、取消和动作意图 |
+| [task_worker.py](../src/acceptance_fixture/task_worker.py) / [retrieval_cache.py](../src/acceptance_fixture/retrieval_cache.py) / [P5 实测](../tests/test_p5_tasks.py) | 只读接续、失联核对、查询向量缓存和真实服务测试 |
 | [pyproject.toml](../pyproject.toml) / [uv.lock](../uv.lock) | 项目版本、入口和当前依赖锁 |
 
 ## 4. 已验证事实与完成进度
@@ -72,7 +77,11 @@ P4 在相同操作和验收边界内加入按需查找。每次网页运行绑�
 
 - **P3 已完成。** DeepSeek 新建正常版实际保存一条，故障版页面报成功而实际保存零条，一次调用的对照停在打开表单。关站重算三份结果一致。[正常](../artifacts/p3/live.y_jdnkav/0aee8ea3-6568-40d0-a31e-fb0f648b2081/report.html) · [故障](../artifacts/p3/live.y_jdnkav/0c62d471-adfe-45f9-a23b-261968694cc0/report.html) · [无法判断](../artifacts/p3/live.y_jdnkav/3718aded-d179-45cc-b56c-7a7abceda105/report.html) · [本机回归](../artifacts/p3/run.w3ZsWkKz/agent/verification.json)
 
-- **P4 已完成。** 七份正常站资料完成走查。混合检索找到全部 15 道正例的支持资料，五道无资料问题均返回无适用资料。实际 DeepSeek 回答带有可核对的原句，六次网页对照均从归档离线复核。最终本机检查 135 项通过。[设计与实测](RAG_DESIGN.md) · [本机回归](../artifacts/p4/run.EvPphxYq/agent/verification.json)
+- **P4 已完成并经用户审核。** 七份正常站资料完成走查。混合检索找到全部 15 道正例的支持资料，五道无资料问题均返回无适用资料。实际 DeepSeek 回答带有可核对的原句，六次网页开发对照均从归档离线复核。最终本机检查 135 项通过。[设计与实测](RAG_DESIGN.md) · [本机回归](../artifacts/p4/run.EvPphxYq/agent/verification.json)
+
+- **P5 已完成。** 最终 147 项本机检查通过。实测 Redis 不可用后补投、重复消息下只保存一次、保存前后取消、失联后新编号重跑及响应丢失后的只读接续。任务入口重启演示保留了原编号，旧故障与关联复跑均由独立报告确认。[故障与恢复记录](../specs/task.md#2026-11-27-p5-实测) · [全量实测](../artifacts/p5/run.q0HMGiew/tasks/verification.json) · [重启演示证据](../artifacts/p5/demo.3_2ttvhx/verification.json)
+
+- **本轮一致性复核。** 核对了现有测试清单、15 份归档结论以及取消和中断后的两份写入记录。全量通过数来自 P5 交付批次。[本轮复核](../specs/task.md#2026-11-27-一致性复核)
 
 ## 5. 重要决定
 
@@ -89,16 +98,18 @@ P4 在相同操作和验收边界内加入按需查找。每次网页运行绑�
 | 已验证的故障 | 六项均为专门植入：创建提示成功却不保存、同表单重复保存、修改刷新后消失、改错对象、筛选混入、分页重复与遗漏。对应 DEV-01—DEV-06 的完整正常/故障矩阵见 [task.md](../specs/task.md) |
 | 已修复的历史问题 | WSL 浏览器原先中文显示成方框。本项目的字体配置可读取 Windows 已有中文字体，P2.2 截图复测正常 |
 | 已观察的环境提示 | WSL 仍提示 Windows 的本机代理未在 NAT 模式镜像。本轮已用现有本地环境完成实测 |
-| 尚未验证 | 干净机器重建、跨进程恢复浏览器、备份恢复、多进程调度、检索在正式样本上的收益、开源站适配和最终集表现 |
-| 待办 | P5 可靠任务服务、队列、取消和重跑。备份恢复及正式效果测试按计划接续 |
+| 当前恢复范围 | 存活浏览器内已确认保存后的只读接续，以及进程或浏览器失联后用新编号重跑。缺少原提交响应的场景仍为无法判断。 |
+| 尚未验证 | 干净机器重建、备份恢复、生产并发容量、检索在正式样本上的收益与开源站适配。 |
+| 暂缓 | P6 正式比较仍未开始。用户恢复后再从 P6.1 登记评估条件。 |
 
 当前测试范围内，交接记录没有额外确认的正常站故障。上述未验证项和待办需要新的实测证据。
 
 ## 7. 环境、启动与测试
 
-上次交接记录的 Docker Engine 为 29.9.3，Compose 为 v5.7.0。本轮在 WSL Ubuntu 的项目专用库实际读写，测试结束后关闭临时练习站。Redis 接入安排在 P5。
+P5 交付时在 WSL 项目专用 MySQL 和 Redis 上实测。本轮复查两项服务健康，练习站、报告及任务接口的默认端口空闲。常用队列没有等待或执行中的任务，一条排队记录属于已关闭的早期隔离测试。[任务状态核对](../specs/task.md#2026-11-27-一致性复核)
 
 - 练习站默认 `127.0.0.1:8072`。项目专用 MySQL 使用 `127.0.0.1:3308`，Compose 项目名 `website-acceptance-p2`，命名卷 `website-acceptance-p2_mysql_data`。原 MySQL 的 3307 与本项目测试库分开。
+- 任务 API 默认 `127.0.0.1:8074`。专用 Redis 使用 `127.0.0.1:6382`。任务服务和执行进程需要指向同一个 Redis 端口，复跑继承已登记的站点与资料版本。
 - `source scripts/environment.sh` 选择本机 WSL 下的专用环境，默认位于 `~/.local/state/website-acceptance/p2`。依赖与凭据是本机状态，保留该目录与项目数据卷。凭据值留在本机受限配置及运行时，禁止写入交接、Git 或测试证据。
 - 新环境先核对 uv、Python 3.12、Docker/Compose 和 Playwright 浏览器依赖。已有本机安装已核对；全新环境的构建仍需实际验证。
 
@@ -144,10 +155,10 @@ uv run --locked acceptance-fixture check-run artifacts/p25/run.nWtTEDH9/acceptan
 
 使用 `bash scripts/verify-p23.sh --with-rag` 复跑含检索的本机检查。练习站运行时，可用 `uv run --locked acceptance-fixture run-agent DEV-03 --rag on`，对应对照用 `--rag baseline`。模型安装、资料构建、问答及独立复核见设计说明。[命令和证据](RAG_DESIGN.md)
 
+使用 `bash scripts/verify-p23.sh --with-tasks` 复跑全量本机检查。启动常规任务服务时，先初始化项目 MySQL 并运行专用 Redis，再分别启动练习站、`serve-tasks` 和 `task-worker`。命令行入口为 `acceptance-fixture task`。[完整命令](../specs/plan.md#启动和演示)
+
 ## 8. 下一步与优先级
 
-1. P5 获得用户授权后，核对任务接口和持久状态。
-2. 依计划验证队列投递失败、重复消息、取消及中断后的关联复跑。
-3. 合并 P4 与 P5 后复测，再进入 P6 正式比较。[实施计划](../specs/plan.md)
+当前等待用户恢复 P6。恢复时从 P6.1 开始，先登记用例家族、版本、预算和评估门槛。[实施计划](../specs/plan.md#p6正式比较与失败分析)
 
 每个工作单元先写完成标准，再实施和实际验证，把结果、证据、失败与下一步记到 task.md。需求和约束变更同步 spec.md，阶段和实施路径变更同步 plan.md。再次换会话时刷新本页的快照。
