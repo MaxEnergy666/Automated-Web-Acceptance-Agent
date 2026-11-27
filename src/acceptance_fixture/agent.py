@@ -246,7 +246,7 @@ class AgentRun:
         }
         if self.knowledge:
             record.update(rag=bool(self.knowledge.session), rag_snapshot=self.knowledge.snapshot_id,
-                          knowledge_tool=True, reference_question=self.knowledge.question)
+                          knowledge_tool=True, reference_question=self.knowledge.question, agent_version="p4-1")
             self.knowledge.save(self.folder)
         limit = self.model.config.max_call_cny
         if limit is not None:
@@ -306,6 +306,11 @@ class AgentRun:
                     {"role": "user", "content": TASKS[contract.family].format(title=contract.title)}]
         if self.knowledge:
             messages[0]["content"] += GUIDANCE
+            if contract.family == "filter":
+                messages[0]["content"] += (
+                    "选择筛选条件后，用 browser 的 filter 动作提交「筛选」按钮，target 为「筛选」。"
+                    "用 click 点击「下一页」链接。查询资料与浏览器操作须分开调用。"
+                )
             if self.knowledge.question:
                 messages[1]["content"] += "操作前可核对这个业务问题，随后完成本次验收。" + self.knowledge.question
         graph = decision_graph(self.model, contract, knowledge=bool(self.knowledge))

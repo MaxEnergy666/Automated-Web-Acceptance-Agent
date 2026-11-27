@@ -1,13 +1,13 @@
 # 网站自动验收开发交接
 
-> 交接日期 2026-11-25（Asia/Shanghai）。P3 已接入 DeepSeek 无 RAG Agent。正常、网站故障和证据不足三种结论均已在真实浏览器实测。P4 待接续。[任务记录](../specs/task.md) · [验收规范](../specs/spec.md) · [实施计划](../specs/plan.md)
+> 交接日期 2026-11-27（Asia/Shanghai）。P4 已完成版本化资料检索、原文引用及真实模型开发对照。下一阶段为 P5。[任务记录](../specs/task.md) · [验收规范](../specs/spec.md) · [实施计划](../specs/plan.md) · [RAG 设计与实测](RAG_DESIGN.md)
 
 ## 1. 从哪里接手
 
 - Windows 项目根目录为 `D:\Desktop\网站自动验收`，从 WSL 使用 `/mnt/d/Desktop/网站自动验收`。打开这份现有工作区。
-- 本轮接手时，`main` 与本地 `origin/main` 均为 `68bc606`。P2.4、P2.5 已暂存的修改及工作区中的 P2.6 文件均保留，P3 在同一工作区继续。
+- P4 续接时，当前提交为 `3083a6b`，在同一工作区完成实测和记录。
 - 新会话先看 `git status --short --branch --untracked-files=all`，保留修改和未跟踪文件。本机运行证据保存在 `artifacts/`，Git 忽略该目录。
-- 读完本页后，依次读任务状态、P4 计划和用例合同。当前用户指令、实际工作区与运行结果优先于历史记录。[任务状态](../specs/task.md) · [P4 计划](../specs/plan.md) · [用例合同](../specs/spec.md)
+- 读完本页后，依次读任务状态、当前阶段计划和用例合同。当前用户指令、实际工作区与运行结果优先于历史记录。[任务状态](../specs/task.md) · [当前阶段计划](../specs/plan.md) · [用例合同](../specs/spec.md)
 
 ## 2. 项目目标和技术栈
 
@@ -22,7 +22,8 @@
 | 已用并验证 | P2.5 独立验收及离线复核。每项结论带预期、实际、理由和证据 |
 | 已用并验证 | P2.6 逐步保存运行、步骤、判定和证据关联。从验收库重建 HTML 报告，核对文件内容，支持用同一组起始数据关联复跑 |
 | 已用并验证 | P3 单 Agent，LangGraph 1.2.24、HTTPX 0.28.1 与 DeepSeek 官方工具调用，沿用 P2 浏览器操作、验收和报告 |
-| 规划 | P4 版本化 RAG、Qdrant、BM25；P5 Redis/Celery；P6 对照评估，P7 固定版本开源站，P9 可选展示前端 |
+| 已用并验证 | P4 本机中文模型 BGE、Qdrant 本地持久索引、jieba 与 BM25。资料版本、引用与网页运行关联保存 |
+| 规划 | P5 Redis/Celery；P6 对照评估，P7 固定版本开源站，P9 可选展示前端 |
 
 ## 3. 系统架构与关键文件
 
@@ -31,6 +32,8 @@
 控制端逐步保存真实操作。独立验收器只接收冻结合同、本次操作记录和只读事实，先确认目标及触发条件，再逐项比较。验收库保存运行及其前次编号、步骤、逐项结论、文件与检查之间的关联。本地文件含浏览器轨迹、截图、独立事实及清单。报告服务使用单独的本机端口。
 
 P3 模型在受限工具中选择下一步，只接收公开目标和可见业务信息。每次请求先通过本机 5 元费用检查，调用后保存模型名、用量、耗时和许可结果。实际提交并刷新列表后，模型只可交验。
+
+P4 在相同操作和验收边界内加入按需查找。每次网页运行绑定资料快照，保存检索候选及实际提供给模型的引用。资料更替后，旧报告仍可查阅。在禁止使用的资料撤回后，运行和复跑都会检查快照状态。
 
 | 文件 | 作用 |
 | --- | --- |
@@ -53,6 +56,7 @@ P3 模型在受限工具中选择下一步，只接收公开目标和可见业�
 | [environment.sh](../scripts/environment.sh) / [start-db.sh](../scripts/start-db.sh) / [verify-p23.sh](../scripts/verify-p23.sh) | 本机环境配置、启动并升级项目库、跑开发复现并保存证据 |
 | [P2.1 数据库测试](../tests/test_p21_database.py) / [P2.2 浏览器回归](../tests/test_p22_browser.py) / [P2.3 对照测试](../tests/test_p23_cases.py) | 分别验证读写权限、正常站和隔离、六组故障对照及边界 |
 | [agent.py](../src/acceptance_fixture/agent.py) / [model.py](../src/acceptance_fixture/model.py) / [P3 实测](../tests/test_p3_agent.py) | 单模型决策、工具校验、读取重试、取消、费用上限及运行记录 |
+| [资料清单](../rag_corpus/manifest.json) / [rag.py](../src/acceptance_fixture/rag.py) / [P4 实测](RAG_DESIGN.md) | 审核资料、索引发布与撤回、来源引用和有无检索对照 |
 | [pyproject.toml](../pyproject.toml) / [uv.lock](../uv.lock) | 项目版本、入口和当前依赖锁 |
 
 ## 4. 已验证事实与完成进度
@@ -67,6 +71,8 @@ P3 模型在受限工具中选择下一步，只接收公开目标和可见业�
 - **P2.6 已完成。** 最终 96 项通过，正常站六次通过，六个预置故障均检出，30 个负对照均为无法判断。缺件、同大小改动和错用另一运行的文件都在报告中标为失效。清理本批指定测试范围后，新运行重现旧失败，正常版复跑通过，原来的十个文件可逐字节核对。[正常报告](../artifacts/p26/run.jIMeisa8/reports/74f348b4-813b-4c30-9cbe-9051e24f28f2/report.html) · [原失败](../artifacts/p26/run.jIMeisa8/reports/77026ff7-50d0-4d00-819d-e8bd8fe35799/report.html) · [复跑通过](../artifacts/p26/run.jIMeisa8/reports/6084fd20-c3e0-467c-95d1-c9ed6b29f83c/report.html) · [关站复核](../artifacts/p26/run.jIMeisa8/reports/recheck.json)
 
 - **P3 已完成。** DeepSeek 新建正常版实际保存一条，故障版页面报成功而实际保存零条，一次调用的对照停在打开表单。关站重算三份结果一致。[正常](../artifacts/p3/live.y_jdnkav/0aee8ea3-6568-40d0-a31e-fb0f648b2081/report.html) · [故障](../artifacts/p3/live.y_jdnkav/0c62d471-adfe-45f9-a23b-261968694cc0/report.html) · [无法判断](../artifacts/p3/live.y_jdnkav/3718aded-d179-45cc-b56c-7a7abceda105/report.html) · [本机回归](../artifacts/p3/run.w3ZsWkKz/agent/verification.json)
+
+- **P4 已完成。** 七份正常站资料完成走查。混合检索找到全部 15 道正例的支持资料，五道无资料问题均返回无适用资料。实际 DeepSeek 回答带有可核对的原句，六次网页对照均从归档离线复核。最终本机检查 135 项通过。[设计与实测](RAG_DESIGN.md) · [本机回归](../artifacts/p4/run.EvPphxYq/agent/verification.json)
 
 ## 5. 重要决定
 
@@ -83,8 +89,8 @@ P3 模型在受限工具中选择下一步，只接收公开目标和可见业�
 | 已验证的故障 | 六项均为专门植入：创建提示成功却不保存、同表单重复保存、修改刷新后消失、改错对象、筛选混入、分页重复与遗漏。对应 DEV-01—DEV-06 的完整正常/故障矩阵见 [task.md](../specs/task.md) |
 | 已修复的历史问题 | WSL 浏览器原先中文显示成方框。本项目的字体配置可读取 Windows 已有中文字体，P2.2 截图复测正常 |
 | 已观察的环境提示 | WSL 仍提示 Windows 的本机代理未在 NAT 模式镜像。本轮已用现有本地环境完成实测 |
-| 尚未验证 | 干净机器重建、跨进程恢复浏览器、备份恢复、多进程调度、RAG 效果、开源站适配和最终集表现 |
-| 待办 | P4 整理版本化资料、检索边界和对照案例。备份恢复、队列及最终效果测试按计划接续 |
+| 尚未验证 | 干净机器重建、跨进程恢复浏览器、备份恢复、多进程调度、检索在正式样本上的收益、开源站适配和最终集表现 |
+| 待办 | P5 可靠任务服务、队列、取消和重跑。备份恢复及正式效果测试按计划接续 |
 
 当前测试范围内，交接记录没有额外确认的正常站故障。上述未验证项和待办需要新的实测证据。
 
@@ -136,10 +142,12 @@ uv run --locked acceptance-fixture check-run artifacts/p25/run.nWtTEDH9/acceptan
 
 使用 `bash scripts/verify-p23.sh --with-agent` 复跑整套本机检查，模型调用由本机对照服务处理。真实调用先启动练习站，加载 `scripts/environment.sh` 后执行 `uv run --locked acceptance-fixture run-agent DEV-01`。DeepSeek 官方地址、模型名和人民币 5 元单次限额在 WSL 项目状态目录的 `model_config.json` 中，API Key 在同目录的 `model_api_key` 中。两份文件的权限已核对为 `0600`，报告记录用量及估计费用。[实测命令](../specs/plan.md) · [官方定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
 
+使用 `bash scripts/verify-p23.sh --with-rag` 复跑含检索的本机检查。练习站运行时，可用 `uv run --locked acceptance-fixture run-agent DEV-03 --rag on`，对应对照用 `--rag baseline`。模型安装、资料构建、问答及独立复核见设计说明。[命令和证据](RAG_DESIGN.md)
+
 ## 8. 下一步与优先级
 
-1. P4.1 在用户授权后先登记正常业务资料的版本、来源及允许读取的范围。
-2. P4.2 依计划验证解析、检索和快照，抽查无答案、过期及冲突资料。
-3. 延续同一模型、浏览器动作与验收标准开展开发集对照。[实施计划](../specs/plan.md)
+1. P5 获得用户授权后，核对任务接口和持久状态。
+2. 依计划验证队列投递失败、重复消息、取消及中断后的关联复跑。
+3. 合并 P4 与 P5 后复测，再进入 P6 正式比较。[实施计划](../specs/plan.md)
 
 每个工作单元先写完成标准，再实施和实际验证，把结果、证据、失败与下一步记到 task.md。需求和约束变更同步 spec.md，阶段和实施路径变更同步 plan.md。再次换会话时刷新本页的快照。

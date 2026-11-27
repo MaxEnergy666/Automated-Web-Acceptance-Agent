@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "id": "clear-current-conditions",
+      "kind": "paraphrase",
+      "query": "怎么去掉之前选的限制，让所有条目重新显示？",
+      "expected_status": "found",
+      "relevant": {"search-filters": ["清空筛选", "未设条件"]}
+    },
+    {
+      "id": "strip-space",
+      "kind": "paraphrase",
+      "query": "登记时标题两边有空格会被留着吗？标题最长几个字？",
+      "expected_status": "found",
+      "relevant": {"create-item": ["120 个字符", "去掉首尾空格"]}
+    },
+    {
+      "id": "identify-returning-row",
+      "kind": "paraphrase",
+      "query": "碰到名称相近的工作时，怎么确认操作的是指定的那条记录？",
+      "expected_status": "found",
+      "relevant": {"edit-item": ["标题相近", "编号区分"]}
+    },
+    {
+      "id": "unsupported-calendar",
+      "kind": "near-domain-no-answer",
+      "query": "可以把事项加入 Outlook 日历并设置提醒吗？",
+      "expected_status": "no_evidence",
+      "relevant": {}
+    },
+    {
+      "id": "unrelated-meteorology",
+      "kind": "no-answer",
+      "query": "怎样根据云层的厚度预报降雨？",
+      "expected_status": "no_evidence",
+      "relevant": {}
+    }
+  ]
+}

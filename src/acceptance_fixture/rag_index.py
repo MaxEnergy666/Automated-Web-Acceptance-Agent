@@ -22,7 +22,7 @@ EMBEDDING_SHA256 = "1294ea4b6331115a353d81f96b85e8c8d7fdcc284453d5b2fab5b016230a
 QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
 SEARCH_LIMIT = 10
 CONTEXT_LIMIT = 4
-DENSE_CUTOFF = 0.66
+DENSE_CUTOFF = 0.49
 RRF_CONSTANT = 60
 FILTER_FIELDS = ("site", "site_version", "scope")
 EXACT_TERMS = re.compile(r"https?://[a-z0-9./?=&%#:{}_-]+|/[a-z][a-z0-9./?={}_-]*|[a-z0-9][a-z0-9_.-]*")
@@ -140,13 +140,23 @@ def tokenize(text):
 
 
 def absent_exact_terms(query, eligible):
-    anchors = {match.group().rstrip(".-") for match in EXACT_TERMS.finditer(query)}
-    anchors = {term for term in anchors if len(term) >= 2}
-    vocabulary = {
-        match.group().rstrip(".-") for chunk in eligible.values()
-        for match in EXACT_TERMS.finditer((indexed_text(chunk) + "\n" + chunk["site_version"]).casefold())
-    }
+    anchors = exact_terms(query)
+    vocabulary = set().union(*(exact_terms(indexed_text(chunk) + "\n" + chunk["site_version"])
+                               for chunk in eligible.values()))
     return sorted(anchors - vocabulary)
+
+
+def exact_terms(text):
+    terms = {match.group().rstrip(".-") for match in EXACT_TERMS.finditer(text.casefold())}
+    return {term for term in terms if len(term) >= 2}
+
+
+def adequate_lexical_match(query_terms, query_anchors, chunk):
+    text = indexed_text(chunk)
+    matched = query_terms.intersection(tokenize(text))
+    if len(matched) >= 2 or (len(query_terms) == 1 and matched):
+        return True
+    return bool(query_anchors.intersection(exact_terms(text)))
 
 
 class LexicalIndex:
@@ -174,10 +184,11 @@ class LexicalIndex:
         return sorted(found, key=lambda item: (-item[1], item[0]))[:SEARCH_LIMIT]
 
 
-def evidence_rows(ranked, eligible, *, minimum):
+def evidence_rows(ranked, eligible, *, minimum, allowed=None):
     return [
         {**{key: value for key, value in eligible[chunk_id].items() if key != "text"},
-         "rank": rank, "score": round(score, 6), "eligible_for_context": score >= minimum}
+         "rank": rank, "score": round(score, 6),
+         "eligible_for_context": score >= minimum and (allowed is None or chunk_id in allowed)}
         for rank, (chunk_id, score) in enumerate(ranked, 1)
     ]
 

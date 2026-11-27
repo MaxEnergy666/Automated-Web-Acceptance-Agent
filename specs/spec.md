@@ -1,6 +1,6 @@
 # 网页自动验收 Harness：项目规范
 
-> 文档版本：0.14｜更新日期：2026-11-25（Asia/Shanghai）｜长期项目与验收规范。
+> 文档版本：0.15｜更新日期：2026-11-27（Asia/Shanghai）｜长期项目与验收规范。
 > 配套主文档为 [实施计划](plan.md) 和 [任务与验收](task.md)。新会话读 [HANDOFF.md](../docs/HANDOFF.md) 及 task.md 顶部，确认阶段与授权。本地练习站使用项目专用库与合成数据。
 
 ## 1. 已确认的需求与完成定义
@@ -178,9 +178,9 @@ DEV-01—DEV-06 及同语义变体均归开发集。每个合同配一个正常�
 | 数据库 | 已用 MySQL 8.4 LTS、SQLAlchemy 2、PyMySQL[rsa]；当前练习站用可重复执行的增量脚本，Alembic 属于后续迁移选型 | P2 基础记录，P5 任务可靠性；保留默认认证，短事务，浏览器等待期间释放事务 |
 | Agent 组织 | LangGraph；不额外引入另一套 Agent 框架 | P3；显式控制状态与停止条件 |
 | 模型接入 | 按用户提供的账户选用 DeepSeek 官方 `deepseek-flash`，通过兼容 Chat Completions 的接口连接 | P3。实际模型和返回用量按运行登记。[DeepSeek 请求格式](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) |
-| 资料向量化 | 百炼 text-embedding-v4，计划 1024 维 | P4；实际可用性及维度先做小样本验证，无本地 GPU 前提 |
+| 资料向量化 | 本机 FastEmbed 运行固定版本的 BAAI/bge-small-zh-v1.5，512 维 | P4；使用 CPU，向量生成在本机完成 |
 | 资料解析 | Markdown/纯文本优先；markdown-it-py；HTML 按需 BeautifulSoup4 | P4；暂不处理扫描 PDF、OCR 和网页大规模抓取 |
-| RAG 检索 | Qdrant 单实例 + qdrant-client；关键词使用 bm25s + jieba；排序融合 | P4；先语义检索再比较混合检索，中文分词单独检查 |
+| RAG 检索 | Qdrant 本地模式、bm25s、jieba、倒数排名融合 | P4；用独立标注问题比较语义、关键词和混合检索 |
 | 重排序 | 第一版不启用；若验证集显示排序是主要问题，再评估独立重排序服务 | P6 可选实验；不预设必有收益 |
 | 队列与临时存储 | Redis、redis-py、Celery 5.x；本机现有 redis:7-alpine，P5 按实际兼容检查锁定版本 | P5；队列实例不使用任意淘汰策略；缓存有 TTL/版本键，初期不缓存模型最终答案 |
 | 服务入口 | 本机命令行执行、复跑或重建报告。练习站与维护侧只读报告服务使用不同的本地端口 | P5 接入队列及任务服务 |
@@ -200,7 +200,7 @@ DEV-01—DEV-06 及同语义变体均归开发集。每个合同配一个正常�
 - Playwright BrowserContext 隔离浏览器会话，不隔离网站数据库；测试账号/数据仍需单独隔离。[官方说明](https://playwright.dev/python/docs/browser-contexts)
 - context.tracing 不记录测试断言结果；必须另存检查器的预期、实际与判定。[官方说明](https://playwright.dev/python/docs/api/class-tracing)
 - LangGraph 的持久化与外部浏览器恢复不是同一件事；第一版不安装社区 MySQL checkpointer，不宣称支持任意位置自动续跑。[官方说明](https://docs.langchain.com/oss/python/langgraph/checkpointers)
-- Qdrant 用 Docker 命名数据卷；不依赖 Windows 目录挂载作为默认持久化方案。[官方说明](https://qdrant.tech/documentation/quickstart/)
+- P4 的 Qdrant 本地索引位于 WSL 项目状态目录。快照和当前版本由本机目录及 SQLite 登记保存，供当前串行运行使用。[本地模式说明](https://github.com/qdrant/qdrant-client)
 - 模型与向量化采用官方服务能力，但该账户尚未实测可用性或费用。[工具调用](https://help.aliyun.com/zh/model-studio/qwen-function-calling)、[向量化](https://help.aliyun.com/zh/model-studio/embedding)
 - 原 MySQL 的 127.0.0.1:3307 仅用于 P2.1-CONNECT；P2 项目库使用 127.0.0.1:3308。今后业务服务进入同一容器网络时，改用配置的服务名和内部端口 3306。独立 Python 环境维持 3.12，数据库驱动保留认证所需依赖。[Playwright 支持环境](https://playwright.dev/python/docs/intro#system-requirements) · [PyMySQL 认证依赖](https://pymysql.readthedocs.io/en/latest/user/installation.html)
 

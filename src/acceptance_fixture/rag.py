@@ -28,17 +28,20 @@ from .rag_index import (
     LexicalIndex,
     LocalEmbedder,
     absent_exact_terms,
+    adequate_lexical_match,
     conflicting_context,
     create_vectors,
     dense_search,
     embedding_vector,
     evidence_rows,
+    exact_terms,
     select_context,
+    tokenize,
     vector_client,
 )
 
 __all__ = ["RagError", "RagStore", "RagUnavailable", "RagWithdrawn"]
-INDEX_VERSION = "rag-p4-1"
+INDEX_VERSION = "rag-p4-2"
 MODES = ("dense", "lexical", "hybrid")
 
 
@@ -309,6 +312,7 @@ class RagSession:
 
     def _rank(self, query, mode):
         dense, lexical = [], []
+        lexical_allowed = set()
         if self._eligible and mode in ("dense", "hybrid"):
             vector, = self.store.embedder.query_embed(query)
             vector = embedding_vector(vector, self.store.embedder.dimension)
@@ -318,9 +322,12 @@ class RagSession:
                 dense = dense_search(self._base / "vectors", vector, self._eligible, self._filters)
         if self._eligible and mode in ("lexical", "hybrid"):
             lexical = self._lexical.search(query)
+            terms, anchors = set(tokenize(query)), exact_terms(query)
+            lexical_allowed = {chunk_id for chunk_id, _ in lexical
+                               if adequate_lexical_match(terms, anchors, self._eligible[chunk_id])}
         return {
             "dense": evidence_rows(dense, self._eligible, minimum=DENSE_CUTOFF),
-            "lexical": evidence_rows(lexical, self._eligible, minimum=0),
+            "lexical": evidence_rows(lexical, self._eligible, minimum=0, allowed=lexical_allowed),
         }
 
     def retrieve(self, query, mode="hybrid"):

@@ -91,6 +91,7 @@ def check_filters(store, snapshot):
                 response = current.retrieve(case["query"], mode=mode)
                 assert case["excluded"] not in ids_in_candidates(response)
                 assert case["excluded"] not in {row["document_id"] for row in response["selected"]}
+                assert response["status"] == "no_evidence"
                 rows.append({**case, "retrieval": response})
             response = current.retrieve(conflict["query"], mode=mode)
             assert response["status"] == "conflict" and not response["selected"]
@@ -115,7 +116,16 @@ class SimulatedIndexFault(RuntimeError):
     pass
 
 
-def check_lifecycle(store, old, revised):
+def assert_revoked(store, snapshot, query):
+    try:
+        with store.session(snapshot) as session:
+            session.retrieve(query)
+    except RagWithdrawn:
+        return
+    raise AssertionError("撤回后仍可检索指定快照")
+
+
+def check_lifecycle(store, old, revised, base_id, base_source):
     query = "fixture-p2.3 修改链接的可访问名称包含哪些词？"
     upsert = QdrantClient.upsert
     partial = []
@@ -147,30 +157,36 @@ def check_lifecycle(store, old, revised):
         with store.session() as active:
             assert active.snapshot_id == new
             latest = active.retrieve(query)
+            assert not latest["cache_hit"]
             assert "site-ui-version" not in ids_in_candidates(latest)
             assert "site-ui-version" not in {row["document_id"] for row in latest["selected"]}
         historical = running.retrieve(query)
         assert historical["cache_hit"] and historical["selected"] == initial["selected"]
 
-        store.withdraw(old)
+        store.withdraw(old, document_id="site-ui-version")
         try:
             running.retrieve(query)
         except RagWithdrawn:
             active_run_blocked = True
         else:
             raise AssertionError("撤回完成后，在途会话仍提供旧缓存")
+        assert_revoked(store, old, query)
+        assert_revoked(store, base_id, query)
         try:
-            with store.session(old):
-                raise AssertionError("撤回后仍可开启旧快照")
+            store.build(base_source)
         except RagWithdrawn:
-            new_run_blocked = True
+            rebuild_blocked = True
+        else:
+            raise AssertionError("包含明确撤回资料的同一批文档仍可发布")
     with store.session() as active:
         assert active.snapshot_id == new
     return {
         "old_snapshot": old, "partial_index_writes": partial, "active_after_index_failure": after_failure,
         "new_snapshot": new, "historical_selected": historical["selected"], "latest_selected": latest["selected"],
         "historical_cache_hit_before_revocation": historical["cache_hit"],
-        "revocation_blocks_running_session": active_run_blocked, "revocation_blocks_new_session": new_run_blocked,
+        "new_snapshot_cache_hit": latest["cache_hit"],
+        "revocation_blocks_running_session": active_run_blocked, "revocation_blocks_new_session": True,
+        "revocation_applies_across_snapshots": True, "republishing_revoked_document_blocked": rebuild_blocked,
     }
 
 
@@ -185,14 +201,18 @@ def main():
     labels = read_json(FIXTURES / "retrieval_cases.json")
     with TemporaryDirectory(prefix="p4-evaluation-") as temp:
         staging = Path(temp)
-        first = store.build(stage_corpus(staging / "current"))
+        base_source = stage_corpus(staging / "current")
+        first = store.build(base_source)
         with store.session(first, site=labels["site"], version=labels["site_version"], scope=labels["scope"]) as session:
             comparison = relevance(session, labels["cases"])
+            holdout = relevance(session, read_json(FIXTURES / "retrieval_holdout.json")["cases"])
         save_json(output / "relevance.json", {"snapshot": first, **comparison})
+        save_json(output / "holdout.json", {"snapshot": first, **holdout})
         scoped = store.build(stage_corpus(staging / "scope", include_fixtures=True))
         boundary = check_filters(store, scoped)
         save_json(output / "scope.json", {"snapshot": scoped, **boundary})
-        lifecycle = check_lifecycle(store, scoped, stage_corpus(staging / "revised", omit="site-ui-version"))
+        revised = stage_corpus(staging / "revised", omit="site-ui-version")
+        lifecycle = check_lifecycle(store, scoped, revised, first, base_source)
         save_json(output / "lifecycle.json", lifecycle)
     print(json.dumps(comparison["metrics"], ensure_ascii=False))
 
