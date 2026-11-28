@@ -6,6 +6,7 @@ from sqlalchemy import text
 
 from .conditions import Fault, validate_conditions
 from .config import connect
+from .eval_cases import SEEDS
 from .readback import snapshot
 from .storage import FIRST_NEW_ITEM, digest_token
 
@@ -35,12 +36,17 @@ def prepare(
     fault: Fault | None = None,
     observe_pair: bool | None = None,
     fresh: bool = False,
+    dataset: str = "SEED-DEV-01",
 ) -> Session:
     """Atomically prepare a new run or reset only the explicitly selected run."""
     identifier = str(UUID(run_id)) if run_id is not None else str(uuid4())
     token = secrets.token_urlsafe(32)
     selected = Fault(fault) if fault is not None else None
-    params = {"run_id": identifier, "token_hash": digest_token(token), "next_no": FIRST_NEW_ITEM}
+    if selected and selected != Fault.NORMAL and selected.value.startswith("P6-") != (dataset in SEEDS):
+        raise ValueError("Fault is outside the selected dataset")
+    seed = SEED_ITEMS if dataset == "SEED-DEV-01" else SEEDS[dataset]
+    next_no = FIRST_NEW_ITEM if dataset == "SEED-DEV-01" else seed[-1][0] + 1
+    params = {"run_id": identifier, "token_hash": digest_token(token), "next_no": next_no}
     engine = connect("fixture_seed")
     try:
         with engine.begin() as connection:
@@ -74,7 +80,7 @@ def prepare(
                     "run_id": identifier, "item_no": no, "title": title,
                     "project": project, "status": status, "priority": priority,
                 }
-                for no, title, project, status, priority in SEED_ITEMS
+                for no, title, project, status, priority in seed
             ]
             connection.execute(
                 text(

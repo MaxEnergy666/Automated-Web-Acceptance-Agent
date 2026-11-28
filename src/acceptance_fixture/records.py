@@ -16,7 +16,6 @@ from .case_files import (
     save_manifest,
 )
 from .config import connect
-from .contracts import CHECKER_VERSION
 from .evidence import KINDS, EvidenceError, file_record, reference, verified_bytes
 
 TERMINAL = {"finished", "interrupted", "failed", "cancelled"}
@@ -62,13 +61,13 @@ class Records:
     def register(self, contract, folder, variant, exercise, rerun_of=None, rag_snapshot=None, *, connection=None):
         if folder.name != contract.run_id or folder.resolve().name != contract.run_id or folder.is_symlink():
             raise RecordError("运行目录与编号不符")
-        params = {**contract.manifest(), "checker": CHECKER_VERSION, "directory": str(folder.resolve()),
+        params = {**contract.manifest(), "checker": contract.checker_version, "directory": str(folder.resolve()),
                   "variant": variant, "exercise": exercise, "parent": rerun_of,
                   "rag_snapshot": rag_snapshot or "not_applicable"}
         with (nullcontext(connection) if connection is not None else self.engine.begin()) as conn:
             if rerun_of:
                 parent = run_row(conn, rerun_of, lock=True)
-                if (parent["state"] not in TERMINAL or parent["checker_version"] != CHECKER_VERSION
+                if (parent["state"] not in TERMINAL or parent["checker_version"] != contract.checker_version
                     or any(parent[k] != params[k] for k in ("case_id", "site", "dataset", "case_version", "rag_snapshot"))):
                     raise RecordError("复跑需要同一冻结版本的已结束运行")
             conn.execute(text("""

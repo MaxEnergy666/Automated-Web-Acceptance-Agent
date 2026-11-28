@@ -22,6 +22,7 @@ from .browser import (
     valid_value,
 )
 from .case_files import save_json
+from .eval_cases import CASE_VERSION
 from .model import MAX_OUTPUT_TOKENS, PRICING_DATE, TOKEN_FIELDS, ModelFailure, Reply
 from .rag_integration import GUIDANCE, LOOKUP_TOOL
 from .records import RunCancelled
@@ -142,12 +143,16 @@ def validate_call(call, contract, *, lookup_enabled=False):
         return {"rejection": "action_or_target_not_allowed"}
     if not valid_value(action.action, action.target, action.value):
         return {"rejection": "invalid_tool_arguments"}
-    if contract.family == "edit":
-        if action.action == "click" and action.target.startswith("修改 ") and action.target != "修改 T101 撰写说明":
+    profile = contract.evaluation
+    if contract.family in ("edit", "eval-edit"):
+        link = f"修改 T{profile.edit_id} {contract.title}" if profile else "修改 T101 撰写说明"
+        value = profile.fields[2] if profile else "已完成"
+        if action.action == "click" and action.target.startswith("修改 ") and action.target != link:
             return {"rejection": "target_outside_task"}
-        if action.action == "select" and action.value != "已完成":
+        if action.action == "select" and action.value != value:
             return {"rejection": "value_outside_task"}
-    if action.action == "fill" and action.value != contract.title:
+    fill = profile.search_term if profile and profile.views else contract.title
+    if action.action == "fill" and action.value != fill:
         return {"rejection": "value_outside_task"}
     return {"action": action}
 
@@ -230,8 +235,9 @@ class AgentRun:
         self.failure_count = 0
         self.submission_attempted = False
 
-    def start(self, folder):
+    def start(self, folder, contract=None):
         self.folder = folder
+        self.case_version = contract.case_version if contract else None
         self.deadline = monotonic() + self.limits.seconds
         self.save()
 
@@ -250,6 +256,8 @@ class AgentRun:
             record.update(rag=bool(self.knowledge.session), rag_snapshot=self.knowledge.snapshot_id,
                           knowledge_tool=True, reference_question=self.knowledge.question, agent_version="p4-1")
             self.knowledge.save(self.folder)
+        if self.case_version == CASE_VERSION:
+            record["agent_version"] = CASE_VERSION
         limit = self.model.config.max_call_cny
         if limit is not None:
             estimates = [Decimal(call["peak_estimate_cny"]) for call in self.calls if "peak_estimate_cny" in call]
@@ -310,11 +318,13 @@ class AgentRun:
                 self.stop = "read_retries_exhausted"
 
     def drive(self, browser, contract):
+        profile = contract.evaluation
+        task = profile.task if profile else TASKS[contract.family]
         messages = [{"role": "system", "content": SYSTEM},
-                    {"role": "user", "content": TASKS[contract.family].format(title=contract.title)}]
+                    {"role": "user", "content": task.format(title=contract.title)}]
         if self.knowledge:
             messages[0]["content"] += GUIDANCE
-            if contract.family == "filter":
+            if contract.family in ("filter", "eval-list"):
                 messages[0]["content"] += (
                     "选择筛选条件后，用 browser 的 filter 动作提交「筛选」按钮，target 为「筛选」。"
                     "用 click 点击「下一页」链接。查询资料与浏览器操作须分开调用。"

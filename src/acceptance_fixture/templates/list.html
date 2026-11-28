@@ -11,7 +11,7 @@
       <div><label for="filter-status">状态</label><select id="filter-status" name="status"><option value="">全部状态</option>{% for value in statuses %}<option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>
       <div><label for="filter-priority">优先级</label><select id="filter-priority" name="priority"><option value="">全部优先级</option>{% for value in priorities %}<option value="{{ value }}"{% if filters.priority == value %} selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>
     </div>
-    <div class="actions"><button type="submit">筛选</button><a href="/">清空筛选</a></div>
+    <div class="actions"><button type="submit">筛选</button><a href="{{ clear_url }}">清空筛选</a></div>
   </form>
 </section>
 <section class="panel table-panel" aria-label="事项结果">

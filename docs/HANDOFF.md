@@ -1,13 +1,14 @@
 # 网站自动验收开发交接
 
-> 交接版本 0.17｜交接日期 2026-11-27（Asia/Shanghai）。P4 已获用户审核，P5 已完成本机开发验证，P6 暂缓（未开始）。[任务记录](../specs/task.md) · [验收规范](../specs/spec.md) · [实施计划](../specs/plan.md) · [RAG 设计与实测](RAG_DESIGN.md)
+> 交接版本 0.19｜交接日期 2026-11-28（Asia/Shanghai）。P6 正式比较和 P7 开源站验证均已完成。[任务记录](../specs/task.md) · [验收规范](../specs/spec.md) · [实施计划](../specs/plan.md) · [P6 评估](P6_EVALUATION.md) · [P7 验证](P7_VALIDATION.md) · [RAG 设计与实测](RAG_DESIGN.md)
 
 ## 1. 从哪里接手
 
 - Windows 项目根目录为 `D:\Desktop\网站自动验收`，从 WSL 使用 `/mnt/d/Desktop/网站自动验收`。打开这份现有工作区。
-- 一致性复核时 `main` 的最新提交为 `de9d42a`。P5 的已验证实现及测试仍在该工作区，包含未提交和未跟踪文件。
-- 新会话先看 `git status --short --branch --untracked-files=all`，保留修改和未跟踪文件。本机运行证据保存在 `artifacts/`，Git 忽略该目录。
-- 读完本页后，依次读任务状态、当前阶段计划和用例合同。当前用户指令、实际工作区与运行结果优先于历史记录。[任务状态](../specs/task.md) · [当前阶段计划](../specs/plan.md) · [用例合同](../specs/spec.md)
+- `main` 当前提交为 `1c4e010`，对应 P5。P6 和 P7 的修改和新增文件仍在同一工作区，尚未提交。新会话先用 `git status --short --branch --untracked-files=all` 核对并保留这些文件。
+- P6 的原始运行和报告保存在同一工作区的 `artifacts/p6/run.2026-11-27/`，Git 忽略 `artifacts/`。[P6 评估](P6_EVALUATION.md) · [逐次结果](../artifacts/p6/run.2026-11-27/runs.csv) · [复核记录](../artifacts/p6/run.2026-11-27/review.json)
+- P7 的人工检查、十次自动尝试和离线复核保存在 `artifacts/p7/run.2026-11-27/`。最终新建和改名均通过。[P7 验证](P7_VALIDATION.md) · [全部尝试](../artifacts/p7/run.2026-11-27/attempts.json)
+- 读完本页后，先核对任务记录第 0 节和后续阶段的计划。用户明确要求开展 P8 后，从干净环境重建与复跑接续。[任务状态](../specs/task.md#0-当前接续状态每个工作单元结束即更新) · [P8 计划](../specs/plan.md#p8形成可展示作品与简历材料)
 
 ## 2. 项目目标和技术栈
 
@@ -24,7 +25,8 @@
 | 已用并验证 | P3 单 Agent，LangGraph 1.2.24、HTTPX 0.28.1 与 DeepSeek 官方工具调用，沿用 P2 浏览器操作、验收和报告 |
 | 已用并验证 | P4 本机中文模型 BGE、Qdrant 本地持久索引、jieba 与 BM25。资料版本、引用与网页运行关联保存 |
 | 已用并验证 | P5 本机 FastAPI 任务接口、专用 Redis 7.4.12 和 Celery 5.7.0 串行执行。运行状态、执行权和取消由 MySQL 管理 |
-| 后续阶段 | P6 正式比较暂缓，P7 开源站适配与 P8 复跑交付待开展，P9 为可选前端 |
+| 已用并验证 | P7 官方 Kanboard v1.2.58 镜像在本机运行。复用浏览器动作、Agent、证据和报告，独立读取 SQLite |
+| 后续阶段 | P8 复跑交付待开展，P9 为可选前端 |
 
 ## 3. 系统架构与关键文件
 
@@ -62,6 +64,8 @@ P5 任务入口先保存运行及待投递记录，再将编号送给单个执�
 | [资料清单](../rag_corpus/manifest.json) / [rag.py](../src/acceptance_fixture/rag.py) / [P4 实测](RAG_DESIGN.md) | 审核资料、索引发布与撤回、来源引用和有无检索对照 |
 | [task_api.py](../src/acceptance_fixture/task_api.py) / [task_queue.py](../src/acceptance_fixture/task_queue.py) / [task_store.py](../src/acceptance_fixture/task_store.py) / [003-p5.sql](../infra/mysql/003-p5.sql) | 本机任务入口、Redis 投递、领取、取消和动作意图 |
 | [task_worker.py](../src/acceptance_fixture/task_worker.py) / [retrieval_cache.py](../src/acceptance_fixture/retrieval_cache.py) / [P5 实测](../tests/test_p5_tasks.py) | 只读接续、失联核对、查询向量缓存和真实服务测试 |
+| [eval_cases.py](../src/acceptance_fixture/eval_cases.py) / [evaluate_p6.py](../scripts/evaluate_p6.py) / [summarize_p6.py](../scripts/summarize_p6.py) | P6 独立样本、冻结次序、批次预算、正式执行及离线复算 |
+| [p7_kanboard.py](../scripts/p7_kanboard.py) / [run_p7.py](../scripts/run_p7.py) | Kanboard 的本机准备、浏览器适配、保存检查、报告和离线复核入口 |
 | [pyproject.toml](../pyproject.toml) / [uv.lock](../uv.lock) | 项目版本、入口和当前依赖锁 |
 
 ## 4. 已验证事实与完成进度
@@ -81,7 +85,11 @@ P5 任务入口先保存运行及待投递记录，再将编号送给单个执�
 
 - **P5 已完成。** 最终 147 项本机检查通过。实测 Redis 不可用后补投、重复消息下只保存一次、保存前后取消、失联后新编号重跑及响应丢失后的只读接续。任务入口重启演示保留了原编号，旧故障与关联复跑均由独立报告确认。[故障与恢复记录](../specs/task.md#2026-11-27-p5-实测) · [全量实测](../artifacts/p5/run.q0HMGiew/tasks/verification.json) · [重启演示证据](../artifacts/p5/demo.3_2ttvhx/verification.json)
 
-- **本轮一致性复核。** 核对了现有测试清单、15 份归档结论以及取消和中断后的两份写入记录。全量通过数来自 P5 交付批次。[本轮复核](../specs/task.md#2026-11-27-一致性复核)
+- **P6 开工前的一致性复核。** 核对了现有测试清单、15 份归档结论以及取消和中断后的两份写入记录。全量通过数来自 P5 交付批次。[当时的复核](../specs/task.md#2026-11-27-一致性复核)
+
+- **P6 已完成。** 72 次正式比较全部结束。固定脚本完成 24/24，关闭检索完成 20/24，开启检索完成 24/24。三组达到预登记门槛。交接时从原始记录重算全部 72 次，与汇总及逐次结果表一致。[正式结果及失败分析](P6_EVALUATION.md) · [原报告和引用复核](../artifacts/p6/run.2026-11-27/review.json)
+
+- **P7 已完成。** 在同一台机器的 Kanboard v1.2.58 独立副本，实际新建任务和改名各通过一次最终验证。人工复验确认空白工时保存为 0 的规则，保留了初版误报及全部适配尝试。关站重算 P7 的 10 份和 P6 的 72 份归档结论，均一致。[实测与复跑方法](P7_VALIDATION.md) · [离线复核](../artifacts/p7/run.2026-11-27/review.json)
 
 ## 5. 重要决定
 
@@ -97,16 +105,16 @@ P5 任务入口先保存运行及待投递记录，再将编号送给单个执�
 | --- | --- |
 | 已验证的故障 | 六项均为专门植入：创建提示成功却不保存、同表单重复保存、修改刷新后消失、改错对象、筛选混入、分页重复与遗漏。对应 DEV-01—DEV-06 的完整正常/故障矩阵见 [task.md](../specs/task.md) |
 | 已修复的历史问题 | WSL 浏览器原先中文显示成方框。本项目的字体配置可读取 Windows 已有中文字体，P2.2 截图复测正常 |
-| 已观察的环境提示 | WSL 仍提示 Windows 的本机代理未在 NAT 模式镜像。本轮已用现有本地环境完成实测 |
+| 已观察的环境提示 | WSL 仍提示 Windows 的本机代理未在 NAT 模式镜像。现有本地环境已完成 P6 实测。 |
 | 当前恢复范围 | 存活浏览器内已确认保存后的只读接续，以及进程或浏览器失联后用新编号重跑。缺少原提交响应的场景仍为无法判断。 |
-| 尚未验证 | 干净机器重建、备份恢复、生产并发容量、检索在正式样本上的收益与开源站适配。 |
-| 暂缓 | P6 正式比较仍未开始。用户恢复后再从 P6.1 登记评估条件。 |
+| 尚未验证 | 干净环境重建、备份恢复、生产并发容量，以及 Kanboard 两条实测流程之外的外部站点适配。 |
+| P6 结果范围 | 自建站六类业务，每类的正常和故障场景各跑两轮。开启检索在本批样本中多完成四次。 |
 
 当前测试范围内，交接记录没有额外确认的正常站故障。上述未验证项和待办需要新的实测证据。
 
 ## 7. 环境、启动与测试
 
-P5 交付时在 WSL 项目专用 MySQL 和 Redis 上实测。本轮复查两项服务健康，练习站、报告及任务接口的默认端口空闲。常用队列没有等待或执行中的任务，一条排队记录属于已关闭的早期隔离测试。[任务状态核对](../specs/task.md#2026-11-27-一致性复核)
+P5 在 WSL 项目专用 MySQL 和 Redis 上完成实测。P6 开工前复查了两项服务及常用任务队列，一条排队记录属于已关闭的早期隔离测试。P6 结束时已关闭测试练习站 8077 和 8078。[历史服务与队列核对](../specs/task.md#2026-11-27-一致性复核)
 
 - 练习站默认 `127.0.0.1:8072`。项目专用 MySQL 使用 `127.0.0.1:3308`，Compose 项目名 `website-acceptance-p2`，命名卷 `website-acceptance-p2_mysql_data`。原 MySQL 的 3307 与本项目测试库分开。
 - 任务 API 默认 `127.0.0.1:8074`。专用 Redis 使用 `127.0.0.1:6382`。任务服务和执行进程需要指向同一个 Redis 端口，复跑继承已登记的站点与资料版本。
@@ -159,6 +167,6 @@ uv run --locked acceptance-fixture check-run artifacts/p25/run.nWtTEDH9/acceptan
 
 ## 8. 下一步与优先级
 
-当前等待用户恢复 P6。恢复时从 P6.1 开始，先登记用例家族、版本、预算和评估门槛。[实施计划](../specs/plan.md#p6正式比较与失败分析)
+当前停在 P7 达成 AC-10。Kanboard 临时实例均已关闭。收到 P8 开工要求后，从 P8.1 干净环境重建和复跑演示接续。[P7 验证](P7_VALIDATION.md) · [实施计划](../specs/plan.md#p8形成可展示作品与简历材料)
 
 每个工作单元先写完成标准，再实施和实际验证，把结果、证据、失败与下一步记到 task.md。需求和约束变更同步 spec.md，阶段和实施路径变更同步 plan.md。再次换会话时刷新本页的快照。

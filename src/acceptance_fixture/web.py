@@ -182,18 +182,25 @@ def create_app(store: FixtureStore, *, observations: Path | None = None) -> Fast
                         item.update(display_values)
                         break
         pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+        previous_url = None
 
         def page_url(number: int) -> str:
             return "/?" + urlencode({**filters, "page": number})
+
+        if page_number > 1:
+            previous_url = (f"/?page={page_number - 1}" if scope.fault == Fault.PREVIOUS_DROPS_FILTERS
+                            else page_url(page_number - 1))
 
         return render(
             request,
             "list.html",
             {
                 "page_title": "事项列表", "filters": filters, "errors": errors,
-                "items": items, "total": total, "page_number": page_number,
+                "items": items, "total": 1 if total == 0 and scope.fault == Fault.EMPTY_WRONG_TOTAL else total,
+                "page_number": page_number,
                 "pages": pages,
-                "previous_url": page_url(page_number - 1) if page_number > 1 else None,
+                "previous_url": previous_url,
+                "clear_url": "/?project=Beta" if scope.fault == Fault.CLEAR_RETAINS_PROJECT else "/",
                 "next_url": page_url(page_number + 1) if page_number < pages else None,
                 "notice": {"created": "事项已创建。", "updated": "修改已保存。"}.get(notice, ""),
             },

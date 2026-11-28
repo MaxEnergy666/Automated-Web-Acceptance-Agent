@@ -75,10 +75,10 @@ class FixtureStore:
     ) -> tuple[list[dict], int]:
         clauses = ["run_id=:run_id"]
         parameters = {"run_id": scope.run_id}
-        if title:
+        if title and not (project and scope.fault == Fault.PROJECT_IGNORES_TITLE):
             escaped = title.replace("!", "!!").replace("%", "!%").replace("_", "!_")
             clauses.append("title LIKE :title ESCAPE '!'")
-            parameters["title"] = f"%{escaped}%"
+            parameters["title"] = f"%{title if scope.fault == Fault.TITLE_WILDCARD else escaped}%"
         selected_status = "" if scope.fault == Fault.IGNORE_STATUS else status
         for column, value in (("project", project), ("status", selected_status), ("priority", priority)):
             if value:
@@ -119,6 +119,12 @@ class FixtureStore:
             item_no = self._current_run(connection, scope, lock=True)
             if scope.fault == Fault.CREATE_NOT_SAVED:
                 return None
+            if scope.fault == Fault.REUSE_SAME_TITLE:
+                matching_title = connection.execute(text("""
+                    SELECT item_no FROM items WHERE run_id=:run_id AND title=:title ORDER BY item_no LIMIT 1
+                """), {"run_id": scope.run_id, "title": title}).scalar_one_or_none()
+                if matching_title is not None:
+                    return matching_title
             if scope.fault != Fault.DOUBLE_CREATE:
                 previous = connection.execute(
                     text(
@@ -138,8 +144,10 @@ class FixtureStore:
                     " VALUES (:run_id,:item_no,:title,:project,:status,:priority,:submission_id,:payload_digest)"
                 ),
                 {
-                    "run_id": scope.run_id, "item_no": item_no, "title": title,
-                    "project": project, "status": status, "priority": priority,
+                    "run_id": scope.run_id, "item_no": item_no,
+                    "title": title[:-1] if scope.fault == Fault.TRUNCATE_TITLE else title,
+                    "project": project, "status": status,
+                    "priority": "高" if scope.fault == Fault.CREATE_WRONG_PRIORITY else priority,
                     "submission_id": submission_id, "payload_digest": payload_digest,
                 },
             )
@@ -169,7 +177,9 @@ class FixtureStore:
                 ),
                 {
                     "run_id": scope.run_id, "item_no": item_no, "title": title,
-                    "project": project, "status": status, "priority": priority,
+                    "project": project,
+                    "status": "待办" if scope.fault == Fault.PRIORITY_RESETS_STATUS else status,
+                    "priority": priority,
                 },
             )
         return result.rowcount == 1

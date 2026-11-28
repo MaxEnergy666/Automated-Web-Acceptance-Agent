@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 from jinja2 import Environment, PackageLoader, select_autoescape
 from jinja2.exceptions import TemplateError
 
+from .eval_cases import CASES
 from .evidence import KINDS, EvidenceError, verified_bytes
 from .records import RecordError
 
@@ -23,6 +24,8 @@ LABELS = {
     "visible_count": "刷新后可见条数", "refreshed_matches_database": "页面与保存记录",
     "read_only": "原始事项保持一致", "visible_fields_and_filters": "筛选条件与可见内容",
     "page_order": "逐页编号与顺序", "reported_totals": "各页显示总数", "membership": "重复和遗漏",
+    "record_state": "独立读取的事项", "refreshed_list": "刷新后的事项",
+    "list_view_1": "第一次列表观察", "list_view_2": "第二次列表观察", "list_view_3": "第三次列表观察",
     "agent_execution": "模型执行与交验", "budget_exceeded": "达到运行上限", "cancelled": "已取消",
     "business": "业务结果", "remaining_business_checks": "剩余检查",
     "invalid_case": "用例不符", "missing_evidence": "缺少证据", "agent_action_error": "操作有误",
@@ -111,7 +114,7 @@ def report_view(records, run_id, directory=None, *, live=False):
     return {**data, "folder": folder, "errors": errors, "display": "证据失效" if errors else recorded_display,
             "recorded_display": recorded_display, "agent_usage": agent_usage,
             "retrieval": retrieval, "write_effects": write_effects,
-            "title": TITLES[run["case_id"]],
+            "title": CASES[run["case_id"]].name if run["case_id"] in CASES else TITLES[run["case_id"]],
             "live": live, "parent": parent, "prefix": "files/" if live else "",
             "generated": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
             "hashes": {e["relative_path"]: e["sha256"] for e in data["files"]}}

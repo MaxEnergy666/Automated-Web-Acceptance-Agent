@@ -8,13 +8,13 @@ from collections import Counter
 from sqlalchemy.exc import SQLAlchemyError
 
 from .contracts import (
-    CHECKER_VERSION,
     FIELDS,
     FILTER_PAGES,
     FILTERS,
     Contract,
     seed_rows,
 )
+from .eval_cases import LABELS
 
 AGENT_STOPS = {
     "rag_withdrawn": ("environment_error", "资料快照已撤回，停止当前运行"),
@@ -274,12 +274,14 @@ class Judgment:
                 "visible_fields_and_filters": "已经按要求筛选，实际页面出现不符合条件的事项。",
                 "page_order": "已访问所需结果页，页面上的实际事项编号与规定顺序不符。",
             }.get(failure["key"], "实际业务结果与冻结要求不符，差异见逐项检查。")
+        elif self.contract.evaluation:
+            summary = "网页观察和独立数据核对均符合冻结要求。"
         else:
             summary = {"create": "提交一次，刷新可见一条，独立查询确认只保存一条，原八条一致。",
                        "edit": "T101 已完成，刷新后的页面与独立查询一致，其余七条一致。",
                        "filter": "两页均已访问，四条事项的编号、顺序和条件正确。",
                        "paired-fixture": "同一表单两次送达，独立查询确认只保存一条，刷新后可见。"}[self.contract.family]
-        return {**self.contract.manifest(), "checker_version": CHECKER_VERSION,
+        return {**self.contract.manifest(), "checker_version": self.contract.checker_version,
                 "verdict": deciding["status"] if deciding else "PASS",
                 "reason": deciding["reason"] if deciding else None, "summary": summary, "checks": self.checks}
 
@@ -351,6 +353,93 @@ def completed_actions(steps, agent):
     return True
 
 
+def query_filters(query):
+    return {field: query[field] for field in FIELDS if query.get(field)}
+
+
+def page_observation(page):
+    require(page.get("path") == "/" and page.get("heading") == "事项列表", "没有观察到事项列表")
+    chosen = controls(page)
+    require(all(label in chosen for label in LABELS.values()), "缺少列表筛选条件的页面观察")
+    require(isinstance(page.get("count"), str) and isinstance(page.get("page"), str), "缺少分页或总数观察")
+    return {"filters": {key: chosen[label] for key, label in LABELS.items() if chosen[label]},
+            "rows": visible_rows(page), "count": page["count"], "page": page["page"]}
+
+
+def evaluation_trigger(contract, steps):
+    """Require the public task's actual commands before judging site behavior."""
+    profile = contract.evaluation
+    writes = [step for step in steps if step["action"] in ("submit", "pair")]
+    if profile.views:
+        require(not writes, "只读任务发生写入尝试", "agent_action_error")
+        targets = {"筛选", "上一页", "下一页", "清空筛选"}
+        visits = [step for step in steps if step["target"] in targets and step["action"] in ("click", "filter")]
+        require([(step["action"], step["target"]) for step in visits] == [view.action for view in profile.views],
+                "缺少规定顺序的筛选或导航操作", "agent_action_error")
+        for step in visits:
+            query = step.get("query", {})
+            require(step["status"] == "ok" and (query.get("method"), query.get("url"), query.get("response_status"))
+                    == ("GET", contract.origin + "/", 200), "没有捕获成功的列表请求和响应")
+        first = visits[0]["query"]["fields"]
+        require(query_filters(first) == profile.views[0].filters and first.get("page", "1") == "1",
+                "实际提交的筛选条件与任务不同", "agent_action_error")
+        return {"visits": visits, "refs": [step_ref(step) for step in visits]}
+
+    require(len(writes) == 1 and writes[0]["action"] == "submit", "缺少一次明确的提交或提交次数错误")
+    submitted = writes[0]
+    edit = profile.edit_id
+    form = f"/items/{edit}/edit" if edit else "/items/new"
+    expected = dict(zip(FIELDS, (contract.title, *profile.fields), strict=True))
+    require(submitted["target"] == ("保存修改" if edit else "创建") and submitted.get("page_path") == form,
+            "表单或提交目标不符", "agent_action_error")
+    prior = steps[:submitted["step_id"] - 1]
+    action = ("select", "优先级", profile.fields[2]) if edit else ("fill", "标题", contract.title)
+    inputs = [step for step in prior if (step["action"], step["target"], step.get("value")) == action
+              and step["status"] == "ok" and step.get("page_path") == form]
+    require(inputs, "缺少目标表单上的实际输入或选择")
+    if edit:
+        require(any(step["action"] == "click" and step["target"] == f"修改 T{edit} {contract.title}"
+                    and step["status"] == "ok" for step in prior), "未观察到选择指定事项")
+    requests = submitted.get("requests", [])
+    require(submitted["status"] == "ok" and submitted.get("click_completed") is True and len(requests) == 1,
+            "提交或请求未确认")
+    request = requests[0]
+    require(request.get("method") == "POST" and request.get("url") == contract.origin + (form if edit else "/items")
+            and request.get("marker_matches") is True and request.get("fields") == expected,
+            "实际提交地址或字段不符", "agent_action_error")
+    require(request.get("response_status") == 303, "缺少对应提交的受理响应")
+    observed = [step for step in steps[submitted["step_id"]:] if step["action"] == "refresh" and step["status"] == "ok"
+                and step.get("http_status") == 200 and step.get("page", {}).get("path") == "/"]
+    require(observed, "缺少提交后重新读取列表的页面观察")
+    view = page_observation(observed[-1]["page"])
+    require(view["filters"] == {"title": contract.title}, "刷新结果范围与本次事项不匹配", "agent_action_error")
+    return {"expected": expected, "visible": view["rows"],
+            "refs": [step_ref(inputs[-1]), step_ref(submitted), step_ref(observed[-1])]}
+
+
+def compare_evaluation(j, contract, initial, after, seen):
+    profile = contract.evaluation
+    if profile.views:
+        j.compare("read_only", initial, after, ["before.json", "after.json"])
+        rows = {row["item_no"]: row for row in initial}
+        for number, (expected, visit) in enumerate(zip(profile.views, seen["visits"], strict=True), 1):
+            pages = max(1, (expected.total + 1) // 2)
+            actual = page_observation(visit["page"])
+            actual["request_filters"] = query_filters(visit["query"]["fields"])
+            j.compare(f"list_view_{number}", {"filters": expected.filters, "request_filters": expected.filters,
+                      "rows": [rows[item] for item in expected.ids], "count": f"共 {expected.total} 条",
+                      "page": f"第 {expected.page} / {pages} 页 · 每页 2 条"}, actual, [step_ref(visit)])
+        return
+    if profile.edit_id:
+        updated = {"item_no": profile.edit_id, **seen["expected"]}
+        expected = [updated if row["item_no"] == profile.edit_id else row for row in initial]
+    else:
+        expected = [*initial, {"item_no": initial[-1]["item_no"] + 1, **seen["expected"]}]
+    visible = [row for row in expected if row["title"] == contract.title]
+    j.compare("record_state", expected, after, ["before.json", "after.json", *seen["refs"]])
+    j.compare("refreshed_list", visible, seen["visible"], seen["refs"])
+
+
 def evaluate(contract: Contract, before, steps, read_after, *, execution, pair_events=None):
     """Gate independent reads on valid observations. read_after is a scoped, read-only supplier."""
     j = Judgment(contract)
@@ -369,9 +458,10 @@ def evaluate(contract: Contract, before, steps, read_after, *, execution, pair_e
                     and type(step.get("step_id")) is int and step["step_id"] == index,
                     "步骤编号缺失、重复、顺序错误或来自其他运行")
         j.record({"run_id": contract.run_id, "steps": len(steps)})
-        j.stage_as("initial", "SEED-DEV-01 的八条原始记录", ["before.json"])
+        j.stage_as("initial", f"{contract.dataset} 的原始记录" if contract.evaluation else "SEED-DEV-01 的八条原始记录",
+                   ["before.json"])
         initial = recorded_facts(before, contract.run_id)
-        require(initial == seed_rows(), "实际起点与冻结种子不一致", "invalid_case")
+        require(initial == contract.initial(), "实际起点与冻结种子不一致", "invalid_case")
         j.record({"dataset": contract.dataset, "count": len(initial)})
         if agent:
             j.stage_as("agent_execution", "模型已交验且执行正常结束", ["execution.json", "agent.json"])
@@ -383,13 +473,17 @@ def evaluate(contract: Contract, before, steps, read_after, *, execution, pair_e
         if contract.family == "paired-fixture":
             j.refs = ["steps.json", "pair.json"]
         require(steps, "本次运行没有执行任何浏览器操作")
-        if contract.family == "filter":
+        if contract.evaluation:
+            seen = evaluation_trigger(contract, steps)
+        elif contract.family == "filter":
             seen = filter_trigger(contract, steps)
         else:
             seen = write_trigger(contract, steps, pair_events)
         require(completed_actions(steps, agent), "存在未完成的操作或不确定写入")
         j.refs = seen["refs"]
-        if contract.family == "filter":
+        if contract.evaluation:
+            j.record({"confirmed_steps": seen["refs"]})
+        elif contract.family == "filter":
             j.record({"visited_pages": len(seen["pages"])})
         else:
             observation = {"requests": seen["requests"], "refreshed_rows": seen["rows"]}
@@ -406,7 +500,9 @@ def evaluate(contract: Contract, before, steps, read_after, *, execution, pair_e
         after = recorded_facts(facts, contract.run_id)
         j.record({"run_id": contract.run_id, "count": len(after)})
         j.stage_as("business", "已取得全部必要业务事实", ["after.json", *seen["refs"]])
-        if contract.family == "filter":
+        if contract.evaluation:
+            compare_evaluation(j, contract, initial, after, seen)
+        elif contract.family == "filter":
             compare_filter(j, after, seen)
         else:
             compare_write(j, contract, after, seen)

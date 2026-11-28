@@ -11,9 +11,10 @@ from playwright.sync_api import Error
 from .browser import browser_session
 from .case_files import check_directory, save_json
 from .conditions import Fault
-from .contracts import FAMILIES, Contract, seed_rows
+from .contracts import FAMILIES, Contract
 from .control import prepare
 from .create_flow import create_form_actions, create_item_steps
+from .eval_cases import CASE_VERSION, CASES, FAULTS, script_actions
 from .evidence import ARCHIVE_VERSION, EvidenceError, file_record
 from .observations import form_reference
 from .readback import read_facts
@@ -53,6 +54,15 @@ def observed_events(path, run_id):
 def drive_case(actions, contract, exercise):
     if exercise == "empty":
         return
+    if contract.evaluation:
+        for index, instruction in enumerate(script_actions(contract)):
+            if index and exercise == "partial":
+                return
+            step = actions.act(*instruction, capture=True)
+            yield step
+            if step["status"] != "ok":
+                return
+        return
     wrong = exercise == "wrong-target"
     partial = exercise == "partial"
     title = contract.title + ("（其他）" if wrong else "")
@@ -90,11 +100,15 @@ def drive_case(actions, contract, exercise):
 
 
 def run_case(browser, port, case_id, *, output: Path, fault=False, exercise="full",
-             observations=None, action_ms=10_000, rerun_of=None, agent=None):
-    if (case_id not in FAMILIES or exercise not in ("full", "partial", "empty", "wrong-target")
+             observations=None, action_ms=10_000, rerun_of=None, agent=None, run_id=None):
+    profile = CASES.get(case_id)
+    if ((case_id not in FAMILIES and profile is None) or exercise not in ("full", "partial", "empty", "wrong-target")
+        or (profile is not None and exercise == "wrong-target")
         or (agent is not None and (case_id == "DEV-04" or exercise != "full"))):
-        raise ValueError("Unknown development case or exercise")
-    contract = Contract(case_id, str(uuid4()), port)
+        raise ValueError("Unknown case or exercise")
+    versions = {"case_version": CASE_VERSION, "dataset": profile.dataset} if profile else {}
+    contract = Contract(case_id, run_id or str(uuid4()), port, **versions)
+    fault = (case_id in FAULTS) if profile else fault
     folder = output / contract.run_id
     folder.mkdir(parents=True, exist_ok=False)
     with record_store() as records:
@@ -123,8 +137,10 @@ def run_case(browser, port, case_id, *, output: Path, fault=False, exercise="ful
 
 def run_registered_case(records, folder, browser, contract, exercise, observations, action_ms, *,
                         fault=False, agent=None, managed=None):
-    session = prepare(contract.run_id, fault=VARIANTS[contract.case_id] if fault else Fault.NORMAL,
-                      observe_pair=contract.family == "paired-fixture", fresh=managed is not None)
+    faults = FAULTS if contract.evaluation else VARIANTS
+    session = prepare(contract.run_id, fault=Fault(faults[contract.case_id]) if fault else Fault.NORMAL,
+                      observe_pair=contract.family == "paired-fixture",
+                      fresh=managed is not None or contract.evaluation is not None, dataset=contract.dataset)
     return execute_case(records, folder, browser, session, contract, exercise, observations, action_ms, agent,
                         managed=managed)
 
@@ -139,7 +155,7 @@ def execute_case(records, folder, browser, session, contract, exercise, observat
     execution = {**contract.manifest(), "archive_version": ARCHIVE_VERSION, "state": "running", "step_count": 0}
     if agent:
         execution["executor"] = "agent"
-        agent.start(folder)
+        agent.start(folder, contract)
     save_json(folder / "execution.json", execution)
     visual_files = {}
 
@@ -149,9 +165,10 @@ def execute_case(records, folder, browser, session, contract, exercise, observat
         records.add_step(contract.run_id, step)
 
     try:
-        if before["status"] == "ok" and before["rows"] == seed_rows():
+        if before["status"] == "ok" and before["rows"] == contract.initial():
+            target_item = contract.evaluation.edit_id if contract.evaluation else 101 if agent and contract.family == "edit" else None
             with browser_session(browser, contract.port, session, contract.title, workflow=contract.family,
-                                 action_ms=action_ms, edit_item=101 if agent and contract.family == "edit" else None,
+                                 action_ms=action_ms, edit_item=target_item,
                                  **({"before_action": managed.before_action} if managed else {})) as actions:
                 page = browser.contexts[-1].pages[0]
                 flow = agent.drive(actions, contract) if agent else drive_case(actions, contract, exercise)

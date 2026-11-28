@@ -3,6 +3,8 @@
 from dataclasses import asdict, dataclass
 from uuid import UUID
 
+from .eval_cases import CASE_VERSION, CASES, SEEDS
+
 FAMILIES = {"DEV-01": "create", "DEV-02": "edit", "DEV-03": "filter",
             "DEV-04": "paired-fixture", "DEV-05": "edit", "DEV-06": "filter"}
 FIELDS = ("title", "project", "status", "priority")
@@ -32,9 +34,11 @@ class Contract:
     site: str = SITE_VERSION
 
     def __post_init__(self):
-        if (self.case_id not in FAMILIES or str(UUID(self.run_id)) != self.run_id
+        profile = self.evaluation
+        versions = (CASE_VERSION, profile.dataset, SITE_VERSION) if profile else ("dev-1", "SEED-DEV-01", SITE_VERSION)
+        if ((profile is None and self.case_id not in FAMILIES) or str(UUID(self.run_id)) != self.run_id
             or type(self.port) is not int or not 1 <= self.port <= 65535
-            or (self.case_version, self.dataset, self.site) != ("dev-1", "SEED-DEV-01", SITE_VERSION)):
+            or (self.case_version, self.dataset, self.site) != versions):
             raise ValueError("Unknown or invalid frozen contract")
 
     @property
@@ -43,11 +47,26 @@ class Contract:
 
     @property
     def family(self):
-        return FAMILIES[self.case_id]
+        return self.evaluation.workflow if self.evaluation else FAMILIES[self.case_id]
+
+    @property
+    def evaluation(self):
+        return CASES.get(self.case_id)
+
+    @property
+    def checker_version(self):
+        return CASE_VERSION if self.evaluation else CHECKER_VERSION
 
     @property
     def title(self):
+        if self.evaluation and self.evaluation.fixed_title:
+            return self.evaluation.fixed_title
         return f"验收样例-{self.run_id}"
+
+    def initial(self):
+        if not self.evaluation:
+            return seed_rows()
+        return [dict(zip(("item_no", *FIELDS), row, strict=True)) for row in SEEDS[self.dataset]]
 
     def manifest(self):
         return asdict(self)

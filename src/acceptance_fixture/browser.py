@@ -32,6 +32,9 @@ WORKFLOWS = {
                "select": tuple(CHOICES), "filter": ("筛选",), "refresh": ("",)},
     "paired-fixture": {**TARGETS, "pair": ("创建",), "filter": ("筛选",)},
 }
+EDIT_WORKFLOWS = ("edit", "eval-edit")
+WORKFLOWS["eval-edit"] = {**WORKFLOWS["edit"], "select": ("优先级",)}
+WORKFLOWS["eval-list"] = {**WORKFLOWS["filter"], "click": ("下一页", "上一页", "清空筛选"), "fill": ("标题",)}
 PUBLIC_FIELDS = ("title", "project", "status", "priority")
 MAX_ACTIONS = 20
 RUN_SECONDS = 120
@@ -44,7 +47,7 @@ def allowed_target(workflow, action, target):
     targets = WORKFLOWS[workflow]
     return isinstance(action, str) and action in targets and isinstance(target, str) and (
         target in targets[action] or
-        (workflow == "edit" and action == "click" and EDIT_LINK.fullmatch(target) is not None)
+        (workflow in EDIT_WORKFLOWS and action == "click" and EDIT_LINK.fullmatch(target) is not None)
     )
 
 
@@ -171,12 +174,12 @@ class BrowserActions:
         if path in READ_PATHS:
             return True
         edit = EDIT_PATH.fullmatch(path)
-        return bool(self._workflow == "edit" and edit
+        return bool(self._workflow in EDIT_WORKFLOWS and edit
                     and (self._edit_item is None or int(edit[1]) == self._edit_item))
 
     def _submit(self, button, step, *, paired=False):
         current = urlsplit(self._page.url).path
-        editing = self._workflow == "edit"
+        editing = self._workflow in EDIT_WORKFLOWS
         if editing and not EDIT_PATH.fullmatch(current):
             raise ActionStopped("edit_form_required")
         endpoint = self._origin + (current if editing else "/items")
@@ -297,14 +300,15 @@ class BrowserActions:
             return
         role = {"click": "link", "submit": "button", "pair": "button", "filter": "button",
                 "fill": "textbox", "select": "combobox"}[action]
-        if action == "fill" and self._workflow == "paired-fixture" and urlsplit(self._page.url).path == "/":
+        if (action == "fill" and self._workflow in ("paired-fixture", "eval-list")
+            and urlsplit(self._page.url).path == "/"):
             role = "searchbox"
         control = self._page.get_by_role(role, name=target, exact=True)
         try:
             control.wait_for(state="visible", timeout=self._remaining())
         except TimeoutError:
             raise ActionStopped("control_not_visible") from None
-        if action == "filter" or target in ("上一页", "下一页"):
+        if action == "filter" or target in ("上一页", "下一页", "清空筛选"):
             self._list_navigation(control, step)
         elif action == "click":
             edit = EDIT_LINK.fullmatch(target)
