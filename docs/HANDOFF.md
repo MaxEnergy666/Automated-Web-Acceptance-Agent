@@ -1,16 +1,17 @@
 # 网站自动验收开发交接
 
-> 交接版本 0.23｜交接日期 2026-11-28（Asia/Shanghai）。P9.1 已获用户审核通过，P9.2 已完成本机验证。[工作台启动](#p91-本机工作台) · [P9 接手入口](#8-下一步与优先级) · [作品入口](../README.md) · [P8 交付](P8_DELIVERY.md) · [任务记录](../specs/task.md) · [验收规范](../specs/spec.md) · [实施计划](../specs/plan.md) · [P6 评估](P6_EVALUATION.md) · [P7 验证](P7_VALIDATION.md)
+> 交接版本 0.24｜交接日期 2026-11-29（Asia/Shanghai）。P9 已完成，本机 AC-11 验收通过。[工作台启动](#p91-本机工作台) · [P9 验收](../specs/task.md#2026-11-29-p9-验收与交付) · [作品入口](../README.md) · [P8 交付](P8_DELIVERY.md) · [任务记录](../specs/task.md) · [验收规范](../specs/spec.md) · [实施计划](../specs/plan.md) · [P6 评估](P6_EVALUATION.md) · [P7 验证](P7_VALIDATION.md)
 
 ## 1. 从哪里接手
 
 - Windows 项目根目录为 `D:\Desktop\网站自动验收`，从 WSL 使用 `/mnt/d/Desktop/网站自动验收`。打开这份现有工作区。
-- `main` 当前提交 `9207c0a` 已包含 P6 和 P7。P8、P9.1 和 P9.2 的改动仍在工作区，尚未提交。新会话先用 `git status --short --branch --untracked-files=all` 核对实际状态，沿用这些文件。
+- `main` 提交 `4fdf840` 已包含 P9.2。本轮新增的 P9.3、P9.4 和收口文档在工作区，尚未提交。新会话先用 `git status --short --branch --untracked-files=all` 核对实际状态。
 - P6 的原始运行和报告保存在同一工作区的 `artifacts/p6/run.2026-11-27/`，Git 忽略 `artifacts/`。[P6 评估](P6_EVALUATION.md) · [逐次结果](../artifacts/p6/run.2026-11-27/runs.csv) · [复核记录](../artifacts/p6/run.2026-11-27/review.json)
 - P7 的人工检查、十次自动尝试和离线复核保存在 `artifacts/p7/run.2026-11-27/`。最终新建和改名均通过。[P7 验证](P7_VALIDATION.md) · [全部尝试](../artifacts/p7/run.2026-11-27/attempts.json)
 - P8 的验收在 `artifacts/p8/run.VNlOVd2A/`，四份演示报告和 147 项通过的日志都在。P9.1 已逐项核对该批 1,216 个原始文件。[P8 演示入口](../artifacts/p8/run.VNlOVd2A/index.html) · [保留核对](../artifacts/p9/run.4NpWiobF/preservation.txt)
 - P9.1 的正常、故障、历史及窄屏验收在新的 P9 批次。换对话后先读本页、任务记录第 0 节、P9 计划和 AC-11。[工作台实测](../artifacts/p9/run.4NpWiobF/browser-verification.json) · [任务状态](../specs/task.md#0-当前接续状态每个工作单元结束即更新) · [P9 计划](../specs/plan.md#p9后期前端) · [验收清单](../specs/task.md#2-项目验收清单整项进度)
 - P9.2 实测记录在独立批次，包含执行中、取消中、断线和恢复后的截图及任务正式记录。[P9.2 验收](../specs/task.md#2026-11-28-p92-浏览器验收) · [浏览器结果](../artifacts/p9/p92.mx0kfvkjbms/browser-final/tasks/verification.json)
+- P9 收口记录另存一批。P6、P8、P9.1 和 P9.2 四批既有档案共 3,621 个文件已逐一核对。[最终验收](../specs/task.md#2026-11-29-p9-验收与交付) · [保留核对](../artifacts/p9/final.mx0l4v8brzm/preservation.txt)
 
 ## 2. 项目目标和技术栈
 
@@ -29,7 +30,7 @@
 | 已用并验证 | P5 本机 FastAPI 任务接口、专用 Redis 7.4.12 和 Celery 5.7.0 串行执行。运行状态、执行权和取消由 MySQL 管理 |
 | 已用并验证 | P7 官方 Kanboard v1.2.58 镜像在本机运行。复用浏览器动作、Agent、证据和报告，独立读取 SQLite |
 | 已用并验证 | P8 在独立 WSL 项目环境重建，默认无密钥演示和全量 147 项均通过。GitHub 基础检查入口在本机已实测 |
-| 已用并验证 | P9 工作台用 Node 24、pnpm、React、TypeScript、Vite 和 Ant Design 构建，由现有本机任务服务提供。提交、历史、实时进度、取消和重跑已在浏览器实测 |
+| 已用并验证 | P9 工作台用 Node 24、pnpm、React、TypeScript、Vite 和 Ant Design 构建，由现有本机任务服务提供。提交、历史、实时进度、取消、重跑、证据和比较已在浏览器实测 |
 
 ## 3. 系统架构与关键文件
 
@@ -71,6 +72,8 @@ P5 任务入口先保存运行及待投递记录，再将编号送给单个执�
 | [p7_kanboard.py](../scripts/p7_kanboard.py) / [run_p7.py](../scripts/run_p7.py) | Kanboard 的本机准备、浏览器适配、保存检查、报告和离线复核入口 |
 | [demo-p8.sh](../scripts/demo-p8.sh) / [run_p8_demo.py](../scripts/run_p8_demo.py) / [自动检查](../.github/workflows/check.yml) | 独立数据库启动与回收、无密钥演示、报告入口与基础回归 |
 | [工作台](../frontend/src/main.tsx) / [任务读取](../frontend/src/tasks.ts) / [进度读取](../frontend/src/progress.ts) / [依赖锁](../frontend/pnpm-lock.yaml) | 登记用例提交、历史、详情和原报告，按编号自动读取进度，调用现有取消及重跑入口 |
+| [证据页](../frontend/src/review.tsx) / [证据读取](../src/acceptance_fixture/task_review.py) | 按正式报告核对证据完整性，显示逐项预期与实际，保留来源和实际使用的引用 |
+| [比较页](../frontend/src/comparison.tsx) / [归档读取](../src/acceptance_fixture/comparison.py) | 核对 P6 汇总与冻结场次，展示分组与各轮结果，按名单读取原始记录 |
 | [pyproject.toml](../pyproject.toml) / [uv.lock](../uv.lock) | 项目版本、入口和当前依赖锁 |
 
 ## 4. 已验证事实与完成进度
@@ -100,7 +103,9 @@ P5 任务入口先保存运行及待投递记录，再将编号送给单个执�
 
 - **P9.1 已完成并经用户审核。** 浏览器实际提交正常和预设故障的新建任务，对照独立结论和原报告。核对旧任务、11 条历史翻页、读取失败后重试、提交答复丢失和手机宽度。项目全量 148 项通过。[P9.1 实测](../specs/task.md#2026-11-28-p91-浏览器验收) · [桌面截图](../artifacts/p9/run.4NpWiobF/output/playwright/history.png) · [手机截图](../artifacts/p9/run.4NpWiobF/output/playwright/mobile-history-final.png) · [全量检查](../artifacts/p9/run.dr8IBP74/regression.log)
 
-- **P9.2 已完成本机验证。** 浏览器实测排队和执行中取消，断网期间完成取消，恢复后从原编号显示已取消和补记的进度。重跑继承设置并创建新编号，旧报告保留。模拟重跑答复丢失可从历史找回新编号。全量 150 项通过，P8 和 P9.1 原始文件逐一核对一致。[P9.2 实测](../specs/task.md#2026-11-28-p92-浏览器验收) · [断线现场](../artifacts/p9/p92.mx0kfvkjbms/browser-final/tasks/output/playwright/p92-offline.png) · [恢复后](../artifacts/p9/p92.mx0kfvkjbms/browser-final/tasks/output/playwright/p92-cancelled.png) · [全量检查](../artifacts/p9/p92.mx0kfvkjbms/regression.log)
+- **P9.2 已完成并经用户审核。** 浏览器实测排队和执行中取消，断网期间完成取消，恢复后从原编号显示已取消和补记的进度。重跑继承设置并创建新编号，旧报告保留。模拟重跑答复丢失可从历史找回新编号。全量 150 项通过，P8 和 P9.1 原始文件逐一核对一致。[P9.2 实测](../specs/task.md#2026-11-28-p92-浏览器验收) · [断线现场](../artifacts/p9/p92.mx0kfvkjbms/browser-final/tasks/output/playwright/p92-offline.png) · [恢复后](../artifacts/p9/p92.mx0kfvkjbms/browser-final/tasks/output/playwright/p92-cancelled.png) · [全量检查](../artifacts/p9/p92.mx0kfvkjbms/regression.log)
+
+- **P9.3 和 P9.4 已完成，AC-11 本机通过。** 证据页验证三种正式结论、取消及证据失效。比较页展示 P6 样本、版本和适用范围，可查看原汇总及下载逐次记录。只读复算 72 次一致。桌面、窄屏和空态复验通过，全量 152 项通过。[验收与交付](../specs/task.md#2026-11-29-p9-验收与交付) · [证据对照](../artifacts/p9/final.mx0l4v8brzm/release/tasks/output/playwright/p93-0-saved.png) · [结果比较](../artifacts/p9/final.mx0l4v8brzm/release/tasks/output/playwright/p94-comparison.png) · [全量检查](../artifacts/p9/final.mx0l4v8brzm/regression.log)
 
 ## 5. 重要决定
 
@@ -190,16 +195,21 @@ npx.cmd --yes --package=pnpm@10.33.0 pnpm --dir frontend build
 
 选择登记的用例及正常版或预设故障版并提交，页面会打开新任务的详情。历史按提交时间倒序，每页十条，可打开已有任务并回到原页。提交范围为事项管理练习站的六个固定脚本用例，命令行和原有任务入口仍可用。[提交与历史](../artifacts/p9/run.4NpWiobF/browser-verification.json)
 
-详情自动显示最新步骤和执行状态，断线时保留上次记录，恢复后继续显示原编号。运行中可申请取消，服务确认后显示已取消，已经发生的网站改动保留。任务结束后可点「按原设置重跑」，新任务的详情链接到原任务。报告准备后可点「查看原始报告」。构建页面后，可在已准备好的测试库用 `P92_E2E=1 bash scripts/verify-p23.sh --with-tasks -k workbench` 复测两条浏览器流程。[P9.2 实测日志](../artifacts/p9/p92.mx0kfvkjbms/browser-final.log)
+详情自动显示最新步骤和执行状态，断线时保留上次记录，恢复后继续显示原编号。运行中可申请取消，已经发生的网站改动保留。任务结束后可按原设置重跑，新任务的详情链接到原任务。「查看验收证据」打开逐项对照、实际引用和原始文件，报告准备后可打开原报告。
+
+页顶「结果比较」读取项目下的 `artifacts/p6/run.2026-11-27/`。本机归档存在时可看分组及逐轮结果，打开冻结协议、原始汇总和下载逐次记录。缺少该批归档时显示暂无正式比较记录。[P6 归档复核](../artifacts/p9/final.mx0l4v8brzm/p6-offline-review.json)
+
+构建页面并准备测试库及 P6 原始批次后，使用 `P9_E2E=1 bash scripts/verify-p23.sh --with-tasks` 复跑全量和浏览器流程。[全量检查](../artifacts/p9/final.mx0l4v8brzm/regression.log) · [最终页面复验](../artifacts/p9/final.mx0l4v8brzm/release.log)
 
 ## 8. 下一步与优先级
 
-P9.1 已审核通过，P9.2 的进度、取消、重跑和断线恢复已通过本机验证。下一单元是 P9.3 的验收证据对照。[P9 计划](../specs/plan.md#p9后期前端)
+P9 的四个工作单元均已完成本机验收。使用上面的工作台步骤及实测记录进行交付核对。[完成记录](../specs/task.md#2026-11-29-p9-验收与交付)
 
 - P9.1 用 `GET /tasks/catalog` 读取登记用例，`GET /tasks` 读取同一任务队列的历史。详情使用任务编号读取状态，报告沿用 `/runs/<编号>/`。Kanboard 的 P7 实测继续使用其独立入口。[任务入口](../src/acceptance_fixture/task_api.py) · [报告](../src/acceptance_fixture/reporting.py) · [P7 验证](P7_VALIDATION.md)
 - P9.2 通过 `GET /tasks/<编号>/progress` 读取正式状态、已登记步数及最近一步。执行时每秒读取，暂时不可用会放缓重试，恢复连接立即读取同一编号。取消与重跑由页面按钮调用原入口，已有任务和报告可以继续查看。[进度读取](../frontend/src/progress.ts) · [任务服务](../src/acceptance_fixture/task_api.py)
-- P9.3 从正式记录展示预期、实际、证据和参考资料来源。先用已有正常、故障、已取消和无法判断记录核对每项展示，再核查缺件和部分完成时的总体结论。[原报告](../src/acceptance_fixture/reporting.py) · [P9 计划](../specs/plan.md#p9后期前端)
+- P9.3 的 `GET /tasks/<编号>/review` 沿用原报告的完整性检查。逐项结果和整单结论各自读取正式记录，引用只展示实际提供给模型的内容。[证据页](../frontend/src/review.tsx) · [原报告](../src/acceptance_fixture/reporting.py)
+- P9.4 的 `GET /comparison` 读取已冻结的 P6 汇总和协议。三个原始记录链接按文件名单提供，页面展示的结果适用于本次自建站、模型和样本。[归档读取](../src/acceptance_fixture/comparison.py) · [P6 评估](P6_EVALUATION.md)
 
-AC-11 已验证 P9.1 和 P9.2 的提交、历史、正常与故障结论、原报告、取消、断线恢复及受控重跑。P9.3 和 P9.4 的页面对照仍待验收。[验收清单](../specs/task.md#2-项目验收清单整项进度)
+AC-11 本机通过，结果与正式记录一致，已核对部分检查完成时的整单状态、同一编号的断线恢复、证据失效、比较页与空态。[验收清单](../specs/task.md#2-项目验收清单整项进度)
 
 每个工作单元先写完成标准，再实施和实际验证，把结果、证据、失败与下一步记到 task.md。需求和约束变更同步 spec.md，阶段和实施路径变更同步 plan.md。再次换会话时刷新本页的快照。

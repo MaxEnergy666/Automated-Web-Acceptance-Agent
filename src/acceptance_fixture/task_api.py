@@ -16,10 +16,18 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .comparison import (
+    P6_ARCHIVE,
+    SOURCE_TYPES,
+    ComparisonArchiveError,
+    read_comparison,
+    source_bytes,
+)
 from .contracts import FAMILIES, SITE_VERSION, Contract
 from .records import TERMINAL, RecordError, record_store
 from .reporting import LABELS, TITLES, create_report_app
 from .task_queue import dispatch_loop
+from .task_review import task_review
 from .task_store import TaskJobs, TaskNotFound, task_id
 from .task_worker import model_binding, rag_store
 
@@ -76,7 +84,7 @@ def local_mutation(request: Request):
         raise HTTPException(403, "请从本机任务服务发起操作")
 
 
-def create_task_app(settings):
+def create_task_app(settings, *, comparison_root=None):
     @asynccontextmanager
     async def lifespan(_):
         stop = Event()
@@ -163,6 +171,37 @@ def create_task_app(settings):
                            "url": f"/runs/{run_id}/files/{item['relative_path']}"} for item in details["files"]],
                 "steps": details["steps"], "intents": jobs.intents(run_id), "checks": details["checks"],
                 "report": status(run, job)["links"]["report"]}
+
+    @app.get("/tasks/{run_id}/review")
+    def review(run_id: str, response: Response, jobs: JobStore):
+        jobs.get(task_id(run_id))
+        response.headers["Cache-Control"] = "no-store"
+        return task_review(jobs.records, run_id)
+
+    archive = P6_ARCHIVE if comparison_root is None else comparison_root
+
+    @app.get("/comparison")
+    def comparison(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return {"comparison": read_comparison(archive)}
+        except ComparisonArchiveError as error:
+            raise HTTPException(409, str(error)) from error
+
+    @app.get("/comparison/files/{name}")
+    def comparison_file(name: str):
+        if name not in SOURCE_TYPES:
+            raise HTTPException(404, "没有登记这份比较记录")
+        try:
+            contents = source_bytes(archive, name)
+        except FileNotFoundError as error:
+            raise HTTPException(404, "没有找到这份比较记录") from error
+        except OSError as error:
+            raise HTTPException(503, "比较记录暂不可用") from error
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        if name == "runs.csv":
+            headers["Content-Disposition"] = 'attachment; filename="p6-runs.csv"'
+        return Response(contents, media_type=SOURCE_TYPES[name], headers=headers)
 
     @app.post("/tasks/{run_id}/cancel", dependencies=[Depends(local_mutation)])
     def cancel(run_id: str, response: Response, jobs: JobStore):

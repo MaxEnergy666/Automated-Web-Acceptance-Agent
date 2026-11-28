@@ -1,11 +1,14 @@
-import { Alert, Button, ConfigProvider, Spin } from "antd";
+import { Alert, Button, ConfigProvider } from "antd";
 import { type FormEvent, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
+import { ComparisonPage, comparisonPage } from "./comparison";
 import { type TaskProgress, useTaskProgress } from "./progress";
+import { EvidencePage } from "./review";
+import { Loading, Pill, ReadError, TaskTime, Verdict } from "./shared";
 import {
   type Catalog, type History, type Task, type Variant,
-  TaskRequestError, fetchTaskData, historyPage, taskPage, useRead,
+  TaskRequestError, fetchTaskData, historyPage, taskPage, taskPath, useRead,
 } from "./tasks";
 import "./styles.css";
 
@@ -22,40 +25,6 @@ const statusLabels: Record<string, [string, string]> = {
   failed: ["执行失败", "red"],
   finished: ["已结束", "neutral"],
 };
-
-const verdictLabels: Record<string, [string, string]> = {
-  PASS: ["通过", "green"],
-  FAIL: ["发现问题", "red"],
-  INCONCLUSIVE: ["无法判断", "amber"],
-  NOT_EVALUATED: ["未判定", "neutral"],
-};
-
-const dateFormat = new Intl.DateTimeFormat("zh-CN", {
-  year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  timeZone: "Asia/Shanghai",
-});
-
-function TaskTime({ value }: { value: string | null }) {
-  if (!value) return <span>—</span>;
-  // The task service stores UTC timestamps. Older responses omit the offset.
-  const utc = /(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(value) ? value : `${value}Z`;
-  return <time dateTime={utc}>{dateFormat.format(new Date(utc))}</time>;
-}
-
-function Pill({ entry }: { entry: [string, string] }) {
-  return <span className="pill" data-tone={entry[1]}>{entry[0]}</span>;
-}
-
-function Loading({ children }: { children: string }) {
-  return <div className="loading" role="status"><Spin size="small" />{children}</div>;
-}
-
-function ReadError({ title, message, refresh }: { title: string; message: string; refresh: () => void }) {
-  return (
-    <Alert type="error" showIcon title={title} description={message}
-      action={<Button size="small" onClick={refresh}>重试</Button>} />
-  );
-}
 
 function TaskForm({ catalog }: { catalog: Catalog }) {
   const submitting = useRef(false);
@@ -147,7 +116,7 @@ function HistoryTable({ history, before }: { history: History; before: string | 
                 <span className="run-meta">{task.case_id} · {variantLabels[task.variant]}</span>
               </td>
               <td><Pill entry={statusLabels[task.state] ?? ["未知状态", "neutral"]} /></td>
-              <td><Pill entry={verdictLabels[task.verdict] ?? verdictLabels.NOT_EVALUATED} /></td>
+              <td><Verdict value={task.verdict} /></td>
               <td className="history-time">
                 <TaskTime value={task.created_at} />
                 <span className="run-meta run-id" title={task.run_id}>{task.run_id.slice(0, 8)}</span>
@@ -190,7 +159,7 @@ function HistoryPanel({ before }: { before: string | null }) {
   );
 }
 
-function RunPanels({ progress, stale }: { progress: TaskProgress; stale: boolean }) {
+function RunPanels({ progress, stale, before }: { progress: TaskProgress; stale: boolean; before: string | null }) {
   const { task, recorded_steps, latest_step, pending_step } = progress;
   return (
     <div className="detail-grid">
@@ -199,7 +168,7 @@ function RunPanels({ progress, stale }: { progress: TaskProgress; stale: boolean
         <div className="panel-body result-body" aria-live="polite">
           <dl className="outcome">
             <div><dt>执行状态</dt><dd><Pill entry={statusLabels[task.state] ?? ["未知状态", "neutral"]} /></dd></div>
-            <div><dt>验收结论</dt><dd><Pill entry={verdictLabels[task.verdict] ?? verdictLabels.NOT_EVALUATED} /></dd></div>
+            <div><dt>验收结论</dt><dd><Verdict value={task.verdict} /></dd></div>
           </dl>
           <div className="progress-summary">
             <div className="progress-heading">
@@ -214,9 +183,12 @@ function RunPanels({ progress, stale }: { progress: TaskProgress; stale: boolean
           {task.state === "cancel_requested" && <p className="muted">已申请取消，等待任务服务确认停止。</p>}
           {!task.terminal && task.state !== "queued" && <p className="muted">取消后，已经发生的网站改动会保留。</p>}
           <p className="summary">{task.summary ?? "任务服务尚未记录验收结论。"}</p>
-          {task.report_state === "ready"
-            ? <Button type="primary" href={task.links.report}>查看原始报告</Button>
-            : <p className="muted">{task.report_state === "failed" ? "报告生成失败" : "暂无报告"}</p>}
+          <div className="run-actions">
+            <Button type="primary" href={taskPage(task.run_id, before, "evidence")}>查看验收证据</Button>
+            {task.report_state === "ready" && <Button href={task.links.report}>查看原始报告</Button>}
+          </div>
+          {task.report_state !== "ready" &&
+            <p className="muted">{task.report_state === "failed" ? "报告生成失败" : "暂无报告"}</p>}
         </div>
       </section>
       <section className="panel" aria-labelledby="metadata-heading">
@@ -248,8 +220,7 @@ type ActionNotice = {
 };
 
 function RunDetail({ runId, before }: { runId: string; before: string | null }) {
-  const lookupId = /^[0-9a-f-]{36}$/.test(runId) ? runId : "invalid";
-  const runPath = `/tasks/${lookupId}`;
+  const runPath = taskPath(runId);
   const { snapshot, issue, refresh } = useTaskProgress(runPath);
   const task = snapshot?.task;
   const action: RunAction | null = task?.terminal ? "rerun"
@@ -321,7 +292,7 @@ function RunDetail({ runId, before }: { runId: string; before: string | null }) 
           description={visibleNotice.checkHistory && <a href={historyPage(null)}>查看最新历史</a>} />}
       </div>}
       {!snapshot && !issue && <div className="panel"><Loading>正在读取任务详情…</Loading></div>}
-      {snapshot && <RunPanels progress={snapshot} stale={!!issue} />}
+      {snapshot && <RunPanels progress={snapshot} stale={!!issue} before={before} />}
     </>
   );
 }
@@ -330,6 +301,7 @@ function App() {
   const query = new URLSearchParams(window.location.search);
   const runId = query.get("run");
   const before = query.get("before");
+  const view = query.get("view");
 
   return (
     <ConfigProvider
@@ -340,10 +312,16 @@ function App() {
       <header className="app-header">
         <div className="shell topbar">
           <a className="brand" href="/"><span className="brand-mark" aria-hidden="true" />网站自动验收</a>
+          <nav className="workspace-nav" aria-label="工作台">
+            <a href="/" aria-current={view !== "comparison" ? "page" : undefined}>运行任务</a>
+            <a href={comparisonPage} aria-current={view === "comparison" ? "page" : undefined}>结果比较</a>
+          </nav>
         </div>
       </header>
       <main className="shell main" id="main">
-        {runId ? <RunDetail runId={runId} before={before} /> : <>
+        {view === "comparison" ? <ComparisonPage /> : runId ? (
+          view === "evidence" ? <EvidencePage runId={runId} before={before} /> : <RunDetail runId={runId} before={before} />
+        ) : <>
           <div className="page-heading"><h1>验收工作台</h1></div>
           <div className="dashboard"><SubmitPanel /><HistoryPanel before={before} /></div>
         </>}

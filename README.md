@@ -29,6 +29,10 @@ bash scripts/demo-p8.sh --with-tasks
 
 两种检查都无需付费模型或模型密钥。`--with-checks` 覆盖独立验收、报告和 Agent 基本约束。`--with-tasks` 还使用本机中文检索模型和真实 Redis，验证资料与任务恢复。真实模型比较有单独的执行入口和费用上限。[自动检查](.github/workflows/check.yml) · [P6 正式比较](docs/P6_EVALUATION.md) · [P7 开源站试验](docs/P7_VALIDATION.md)
 
+## 本机工作台
+
+工作台支持提交、查看历史和实时进度、取消、按原设置重跑，以及逐项对照预期、实际和原始证据。顶部的「结果比较」读取已有的 P6 归档，展示三组结果、样本和版本，也能下载原始逐次记录。[工作台启动与使用](docs/HANDOFF.md#p91-本机工作台)
+
 ## 已验证的结果
 
 - 自建站的正式比较覆盖 12 个最终场景。固定脚本、Agent 关闭资料检索、Agent 开启资料检索各跑 24 次，分别完成 24、20、24 次。[样本、指标与失败分析](docs/P6_EVALUATION.md)

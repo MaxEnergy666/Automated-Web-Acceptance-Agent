@@ -21,6 +21,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from playwright.sync_api import expect
 from redis import Redis
 from redis.exceptions import RedisError
@@ -30,9 +31,11 @@ from test_p3_agent import CREATE, TEST_KEY, TEST_MODEL, model_server, program
 from acceptance_fixture import task_worker
 from acceptance_fixture.browser import BrowserActions
 from acceptance_fixture.case_files import check_archive, load_json, save_json
+from acceptance_fixture.comparison import P6_ARCHIVE
 from acceptance_fixture.contracts import FAMILIES, SITE_VERSION, Contract
 from acceptance_fixture.readback import snapshot
 from acceptance_fixture.records import TERMINAL, Records, record_store
+from acceptance_fixture.task_api import create_task_app
 from acceptance_fixture.task_queue import TASK, TaskSettings, celery_app
 from acceptance_fixture.task_store import TaskJobs
 
@@ -314,7 +317,7 @@ def test_cooperative_cancel_keeps_browser_and_side_effects(suite, browser, after
                                                         "saved_rows": int(after_save)}
 
 
-def test_cancel_winning_during_verification_keeps_individual_checks(suite, monkeypatch):
+def test_cancel_winning_during_verification_keeps_individual_checks(suite, monkeypatch, browser):
     original = Records.finish
     run_id = suite.submit()
 
@@ -331,6 +334,12 @@ def test_cancel_winning_during_verification_keeps_individual_checks(suite, monke
     evidence = suite.evidence(run_id)
     assert len(evidence["checks"]) > 4 and all(check["status"] == "PASS" for check in evidence["checks"])
     assert check_archive(suite.folder(run_id))["reason"] == "cancelled"
+    if os.getenv("P9_E2E") == "1":
+        with workbench_page(browser, suite) as page:
+            show_evidence(page, run_id, "已取消")
+            checks = page.get_by_role("region", name="逐项对照")
+            expect(checks.get_by_text("通过", exact=True)).to_have_count(len(evidence["checks"]))
+            page.screenshot(path=workbench_output(suite) / "p93-partial-cancel.png", full_page=True)
     suite.ledger["cancel_during_verification"] = {"status": stopped, "checks_retained": len(evidence["checks"])}
 
 
@@ -382,7 +391,7 @@ main()
 
 
 @pytest.mark.parametrize("scenario", ["confirmed", "missing", "read-unavailable", "changed-version"])
-def test_lost_post_reply_allows_reads_only_after_matched_commit(suite, monkeypatch, scenario):
+def test_lost_post_reply_allows_reads_only_after_matched_commit(suite, monkeypatch, scenario, browser):
     submit = BrowserActions._submit
     status_codes = []
 
@@ -438,6 +447,11 @@ def test_lost_post_reply_allows_reads_only_after_matched_commit(suite, monkeypat
         assert evidence["steps"][-1] == writes[0]
     assert len(snapshot(run_id)) == (8 if scenario == "missing" else 9)
     assert check_archive(suite.folder(run_id))["verdict"] == "INCONCLUSIVE"
+    if os.getenv("P9_E2E") == "1" and scenario == "confirmed":
+        with workbench_page(browser, suite) as page:
+            overall = show_evidence(page, run_id, "无法判断")
+            expect(overall.get_by_text("原因 · 缺少证据")).to_be_visible()
+            page.screenshot(path=workbench_output(suite) / "p93-inconclusive.png", full_page=True)
     suite.ledger[f"lost_reply_{scenario}"] = {"status": result, "site_responses": status_codes,
                                              "post_count": len(writes), "recovery": recovery}
 
@@ -459,7 +473,7 @@ def test_disconnected_browser_leaves_no_pass(suite, monkeypatch):
     suite.ledger["disconnected_browser"] = stopped
 
 
-def test_rag_cache_expires_falls_back_and_preserves_task_verdict(suite):
+def test_rag_cache_expires_falls_back_and_preserves_task_verdict(suite, browser):
     from acceptance_fixture.rag import RagStore
     from acceptance_fixture.retrieval_cache import PREFIX, RedisQueryCache
 
@@ -535,6 +549,18 @@ def test_rag_cache_expires_falls_back_and_preserves_task_verdict(suite):
         response = suite.client.post(f"/tasks/{statuses['hit']['result']['run_id']}/rerun")
         assert response.status_code == 409
         assert suite.status(statuses["hit"]["result"]["run_id"])["verdict"] == "PASS"
+        if os.getenv("P9_E2E") == "1":
+            run_id = statuses["hit"]["result"]["run_id"]
+            observation = load_json(suite.folder(run_id) / "retrieval.json")["calls"][0]
+            cited = [item for item in observation["selected"] if item["citation"] in observation["delivered_citations"]]
+            with workbench_page(browser, suite) as page:
+                show_evidence(page, run_id, "通过")
+                visible = page.get_by_role("region", name="查询与引用")
+                expect(visible.locator("blockquote")).to_have_count(len(cited))
+                for item in cited:
+                    expect(visible.get_by_text(item["text"], exact=True)).to_be_visible()
+                    expect(visible.get_by_text(f'{item["source"]} · {item["citation"]}', exact=True)).to_be_visible()
+                page.screenshot(path=workbench_output(suite) / "p93-citations.png", full_page=True)
     finally:
         cache.close()
 
@@ -585,6 +611,7 @@ def test_history_pages_share_status_and_keep_queue_scope(suite):
     for unlisted in (foreign, standalone, "invalid"):
         assert suite.client.get("/tasks", params={"before": unlisted}).status_code == 404
         assert suite.client.get(f"/tasks/{unlisted}/progress").status_code == 404
+        assert suite.client.get(f"/tasks/{unlisted}/review").status_code == 404
         assert all(item["run_id"] != unlisted for item in history)
 
     for run_id in (first, second, added):
@@ -593,22 +620,32 @@ def test_history_pages_share_status_and_keep_queue_scope(suite):
                                "same_status_as_detail": True, "excluded": [foreign, standalone]}
 
 
-@pytest.fixture
-def workbench(suite, browser):
+@contextmanager
+def workbench_page(browser, suite):
     context = browser.new_context(base_url=str(suite.client.base_url), viewport={"width": 1440, "height": 900})
     context.set_default_timeout(12_000)
     page = context.new_page()
-    posts = []
     errors = []
-    page.on("request", lambda request: posts.append(urlsplit(request.url).path) if request.method == "POST" else None)
     page.on("pageerror", lambda error: errors.append(str(error)))
-    output = suite.root / "output" / "playwright"
-    output.mkdir(parents=True, exist_ok=True)
     try:
-        yield page, posts, output
+        yield page
         assert not errors, errors
     finally:
         context.close()
+
+
+def workbench_output(suite):
+    output = suite.root / "output" / "playwright"
+    output.mkdir(parents=True, exist_ok=True)
+    return output
+
+
+@pytest.fixture
+def workbench(suite, browser):
+    with workbench_page(browser, suite) as page:
+        posts = []
+        page.on("request", lambda request: posts.append(urlsplit(request.url).path) if request.method == "POST" else None)
+        yield page, posts, workbench_output(suite)
 
 
 def click_post(page, name, path, *, count=1):
@@ -630,7 +667,17 @@ def submit_from_workbench(page, *, fault=False):
     return run_id
 
 
-@pytest.mark.skipif(os.getenv("P92_E2E") != "1", reason="Build the workbench and set P92_E2E=1")
+def show_evidence(page, run_id, display):
+    page.goto(f"/?run={run_id}")
+    page.get_by_role("link", name="查看验收证据").click()
+    expect(page.get_by_role("heading", name="验收证据")).to_be_visible()
+    overall = page.get_by_role("region", name="整单结论")
+    expect(overall.locator(".pill")).to_have_text(display)
+    return overall
+
+
+@pytest.mark.skipif(os.getenv("P9_E2E") != "1" and os.getenv("P92_E2E") != "1",
+                    reason="Build the workbench and set P9_E2E=1")
 def test_workbench_recovers_live_progress_cancels_and_reruns(suite, workbench, browser):
     page, posts, output = workbench
     run_id = submit_from_workbench(page)
@@ -749,7 +796,8 @@ main()
     }
 
 
-@pytest.mark.skipif(os.getenv("P92_E2E") != "1", reason="Build the workbench and set P92_E2E=1")
+@pytest.mark.skipif(os.getenv("P9_E2E") != "1" and os.getenv("P92_E2E") != "1",
+                    reason="Build the workbench and set P9_E2E=1")
 def test_workbench_cancels_queued_task_and_recovers_unknown_rerun(suite, workbench):
     page, posts, output = workbench
     run_id = submit_from_workbench(page, fault=True)
@@ -796,3 +844,121 @@ def test_workbench_cancels_queued_task_and_recovers_unknown_rerun(suite, workben
         "queued_cancel": suite.progress(run_id), "rerun": suite.status(new_id), "posts": posts,
         "reply_lost": True, "viewport_widths": [390, 320], "browser_recovered_rerun_from_history": True,
     }
+
+
+@pytest.mark.skipif(os.getenv("P9_E2E") != "1", reason="Build the workbench and set P9_E2E=1")
+def test_workbench_evidence_reads_real_results_and_rechecks_missing_files(suite, workbench):
+    page, posts, output = workbench
+    normal = submit_from_workbench(page)
+    fault = submit_from_workbench(page, fault=True)
+    show_evidence(page, fault, "等待执行")
+    expect(page.get_by_text("此任务暂无已记录的逐项结论。")).to_be_visible()
+    expect(page.get_by_text("此任务暂无已归档的证据。")).to_be_visible()
+    with suite.worker("p93-worker"):
+        assert suite.terminal(normal)["verdict"] == "PASS"
+        assert suite.terminal(fault)["verdict"] == "FAIL"
+    for run_id, count, verdict in ((normal, "1", "通过"), (fault, "0", "发现问题")):
+        show_evidence(page, run_id, verdict)
+        check = page.locator(".check-card").filter(has=page.get_by_text("实际保存条数", exact=True))
+        if check.get_attribute("open") is None:
+            check.locator("summary").click()
+        expect(check.locator(".value-grid pre")).to_have_text(["1", count])
+        page.screenshot(path=output / f"p93-{count}-saved.png", full_page=True)
+        with page.expect_navigation() as followed:
+            page.get_by_role("region", name="证据文件").get_by_role("link", name="执行后数据").click()
+        assert followed.value.json()["run_id"] == run_id
+
+    show_evidence(page, normal, "通过")
+    after = suite.folder(normal) / "after.json"
+    original = after.read_bytes()
+    try:
+        after.unlink()
+        page.get_by_role("button", name="重新核对").click()
+        overall = page.get_by_role("region", name="整单结论")
+        expect(overall.locator(".pill")).to_have_text("证据失效")
+        files = page.get_by_role("region", name="证据文件")
+        expect(files.get_by_text("执行后数据 · 失效")).to_be_visible()
+        expect(files.get_by_role("link", name="执行后数据")).to_have_count(0)
+        assert suite.client.get(f"/runs/{normal}/files/after.json").status_code == 409
+        assert suite.status(normal)["verdict"] == "PASS"
+        page.screenshot(path=output / "p93-missing-evidence.png", full_page=True)
+    finally:
+        after.write_bytes(original)
+    page.get_by_role("button", name="重新核对").click()
+    expect(page.get_by_role("region", name="整单结论").locator(".pill")).to_have_text("通过")
+    for width in (390, 320):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.evaluate("innerWidth === document.documentElement.scrollWidth")
+    page.screenshot(path=output / "p93-mobile-evidence.png", full_page=True)
+    assert posts == ["/tasks", "/tasks"]
+    suite.ledger["p93_evidence"] = {"normal": normal, "fault": fault, "absent_file_flagged": True,
+                                    "same_record_after_restore": True, "posts": posts}
+
+
+@pytest.mark.skipif(os.getenv("P9_E2E") != "1", reason="Build the workbench and set P9_E2E=1")
+def test_workbench_comparison_reads_the_frozen_archive_and_handles_errors(suite, workbench, tmp_path):
+    page, posts, output = workbench
+    protocol = load_json(P6_ARCHIVE / "protocol.json")
+    summary = load_json(P6_ARCHIVE / "summary.json")
+    page.goto("/")
+    page.get_by_role("link", name="结果比较").click()
+    expect(page.get_by_role("heading", name="结果比较")).to_be_visible()
+    expect(page.get_by_text("12 个场景", exact=False)).to_be_visible()
+    expect(page.get_by_text("72 / 72 次已结束", exact=False)).to_be_visible()
+    for group, label in (("A", "固定脚本"), ("B", "关闭检索"), ("C", "开启检索")):
+        score = summary["groups"][group]["strict_completion"]
+        card = page.get_by_role("article", name=f"{group} {label}")
+        expect(card.get_by_text(f'{score["n"]} / {score["d"]}')).to_be_visible()
+    matrix = page.get_by_role("table", name="最终场景对照")
+    expect(matrix.locator("tbody tr")).to_have_count(summary["distinct_cases"])
+    incomplete = matrix.locator("tbody tr").filter(has=page.get_by_text("FIN-10", exact=True))
+    expect(incomplete.locator("td").nth(2).get_by_text("无法判断")).to_have_count(2)
+    expect(page.get_by_text(protocol["model"], exact=False)).to_be_visible()
+    expect(page.get_by_text("其他网站、模型和长期稳定性需要独立验证。", exact=False)).to_be_visible()
+    page.screenshot(path=output / "p94-comparison.png", full_page=True)
+    with page.expect_download() as download:
+        page.get_by_role("link", name="下载逐次结果").click()
+    assert download.value.path().read_bytes() == (P6_ARCHIVE / "runs.csv").read_bytes()
+    assert suite.client.get("/comparison/files/protocol.json").json() == protocol
+    assert suite.client.get("/comparison/files/summary.json").json() == summary
+    assert suite.client.get("/comparison/files/cost.json").status_code == 404
+
+    for width in (390, 320):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.evaluate("innerWidth === document.documentElement.scrollWidth")
+        assert page.locator(".table-scroll").evaluate_all(
+            "(tables) => tables.every(table => table.clientWidth === table.scrollWidth)"
+        )
+        if width == 390:
+            page.screenshot(path=output / "p94-mobile-comparison.png", full_page=True)
+
+    local = TestClient(create_task_app(suite.settings, comparison_root=tmp_path), base_url="http://127.0.0.1")
+    empty = local.get("/comparison")
+    assert empty.status_code == 200 and empty.json() == {"comparison": None}
+    save_json(tmp_path / "protocol.json", protocol)
+    save_json(tmp_path / "summary.json", {**summary, "runs": summary["runs"][:-1]})
+    broken = local.get("/comparison")
+    assert broken.status_code == 409
+    local.close()
+
+    def respond(route, reply):
+        route.fulfill(status=reply.status_code, json=reply.json())
+
+    pattern = "**/comparison"
+    page.route(pattern, lambda route: respond(route, empty))
+    page.get_by_role("button", name="重新读取").click()
+    expect(page.get_by_role("heading", name="暂无正式比较记录")).to_be_visible()
+    page.screenshot(path=output / "p94-empty.png", full_page=True)
+    page.unroute(pattern)
+    page.route(pattern, lambda route: respond(route, broken))
+    page.get_by_role("button", name="重新读取").click()
+    expect(page.get_by_text("读取比较结果失败", exact=True)).to_be_visible()
+    page.screenshot(path=output / "p94-invalid-archive.png", full_page=True)
+    page.unroute(pattern)
+    page.get_by_role("button", name="重试").click()
+    expect(page.get_by_role("heading", name="P6 正式比较")).to_be_visible()
+    assert posts == []
+    suite.ledger["p94_comparison"] = {"settled": summary["settled_runs"], "versions": {
+        name: protocol[name] for name in ("site", "contract", "checker", "model", "snapshot")
+    }, "groups": {group: summary["groups"][group]["strict_completion"] for group in ("A", "B", "C")},
+        "csv_matches_original": True, "empty_and_error_retry": True, "posts": posts}

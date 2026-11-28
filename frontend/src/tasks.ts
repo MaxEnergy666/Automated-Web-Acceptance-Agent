@@ -80,10 +80,16 @@ export function useRead<T>(path: string) {
   return { reading, refresh };
 }
 
-export function taskPage(runId: string, before?: string | null) {
+export function taskPage(runId: string, before?: string | null, view?: "evidence") {
   const query = new URLSearchParams({ run: runId });
   if (before) query.set("before", before);
+  if (view) query.set("view", view);
   return `/?${query}`;
+}
+
+export function taskPath(runId: string) {
+  const lookup = /^[0-9a-f-]{36}$/.test(runId) ? runId : "invalid";
+  return `/tasks/${lookup}`;
 }
 
 export function historyPage(before: string | null) {
