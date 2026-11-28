@@ -21,13 +21,16 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from playwright.sync_api import expect
 from redis import Redis
 from redis.exceptions import RedisError
+from sqlalchemy import text
 from test_p3_agent import CREATE, TEST_KEY, TEST_MODEL, model_server, program
 
 from acceptance_fixture import task_worker
 from acceptance_fixture.browser import BrowserActions
 from acceptance_fixture.case_files import check_archive, load_json, save_json
+from acceptance_fixture.contracts import FAMILIES, SITE_VERSION, Contract
 from acceptance_fixture.readback import snapshot
 from acceptance_fixture.records import TERMINAL, Records, record_store
 from acceptance_fixture.task_queue import TASK, TaskSettings, celery_app
@@ -130,6 +133,9 @@ class Suite:
 
     def terminal(self, run_id, *, seconds=25):
         return wait_until(lambda: self.status(run_id), lambda task: task["state"] in TERMINAL, seconds=seconds)
+
+    def progress(self, run_id):
+        return self.client.get(f"/tasks/{run_id}/progress").raise_for_status().json()
 
     def evidence(self, run_id):
         return self.client.get(f"/tasks/{run_id}/evidence").raise_for_status().json()
@@ -539,3 +545,254 @@ def test_rag_cache_expires_falls_back_and_preserves_task_verdict(suite):
                                  "median_warm_ms": median(row["duration_ms"] for row in warm),
                                  "warm_hits": len(warm), "expired_entry_recomputed": True,
                                  "revoked_rerun_http_status": response.status_code, "tasks": statuses}
+
+
+def test_history_pages_share_status_and_keep_queue_scope(suite):
+    catalog = suite.client.get("/tasks/catalog").raise_for_status().json()
+    assert catalog["site"]["id"] == SITE_VERSION
+    assert [case["id"] for case in catalog["cases"]] == list(FAMILIES)
+    assert suite.client.post("/tasks", json={"case_id": "DEV-99"}).status_code == 422
+    assert suite.client.post("/tasks", json={"case_id": "DEV-01"},
+                             headers={"Origin": "http://127.0.0.1:9"}).status_code == 403
+    assert suite.client.get("/tasks", params={"limit": 101}).status_code == 422
+
+    first = suite.submit(case_id="DEV-03")
+    second = suite.submit(variant="fault")
+    foreign = str(uuid4())
+    standalone = str(uuid4())
+    port = suite.settings.fixture_port
+    with record_store() as records:
+        outside_queue = TaskJobs(records, free_port())
+        outside_queue.enqueue(Contract("DEV-01", foreign, port), suite.folder(foreign),
+                              {"variant": "normal", "executor": "script", "rag": "off", "rag_snapshot": None})
+        records.register(Contract("DEV-01", standalone, port), suite.folder(standalone), "normal", "full")
+        with records.engine.begin() as conn:
+            conn.execute(text("UPDATE acceptance_runs SET started_at=UTC_TIMESTAMP(6) WHERE run_id IN (:first,:second)"),
+                         {"first": first, "second": second})
+
+    newest, older = sorted((first, second), reverse=True)
+    page = suite.client.get("/tasks", params={"limit": 1}).raise_for_status().json()
+    assert page["items"][0]["run_id"] == page["next_before"] == newest
+    assert page["items"][0]["state"] == "queued" and page["items"][0]["verdict"] == "NOT_EVALUATED"
+    added = suite.submit(case_id="DEV-06")
+    next_page = suite.client.get("/tasks", params={"limit": 1, "before": newest}).raise_for_status().json()
+    assert [item["run_id"] for item in next_page["items"]] == [older]
+    detail = suite.status(older)
+    for key in ("case_title", "created_at", "variant", "state", "verdict", "links"):
+        assert next_page["items"][0][key] == detail[key]
+    history = suite.client.get("/tasks").raise_for_status().json()["items"]
+    assert [item["run_id"] for item in history[:3]] == [added, newest, older]
+    for unlisted in (foreign, standalone, "invalid"):
+        assert suite.client.get("/tasks", params={"before": unlisted}).status_code == 404
+        assert suite.client.get(f"/tasks/{unlisted}/progress").status_code == 404
+        assert all(item["run_id"] != unlisted for item in history)
+
+    for run_id in (first, second, added):
+        assert suite.cancel(run_id, 200)["state"] == "cancelled"
+    suite.ledger["history"] = {"newest_first": [added, newest, older], "same_time_pair": [newest, older],
+                               "same_status_as_detail": True, "excluded": [foreign, standalone]}
+
+
+@pytest.fixture
+def workbench(suite, browser):
+    context = browser.new_context(base_url=str(suite.client.base_url), viewport={"width": 1440, "height": 900})
+    context.set_default_timeout(12_000)
+    page = context.new_page()
+    posts = []
+    errors = []
+    page.on("request", lambda request: posts.append(urlsplit(request.url).path) if request.method == "POST" else None)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    output = suite.root / "output" / "playwright"
+    output.mkdir(parents=True, exist_ok=True)
+    try:
+        yield page, posts, output
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+def click_post(page, name, path, *, count=1):
+    with page.expect_response(lambda reply: urlsplit(reply.url).path == path and reply.request.method == "POST") as done:
+        page.get_by_role("button", name=name, exact=True).click(click_count=count)
+    return done.value
+
+
+def submit_from_workbench(page, *, fault=False):
+    page.goto("/")
+    page.get_by_label("验收用例").select_option("DEV-01")
+    if fault:
+        page.get_by_role("radio", name="预设故障版").check()
+    accepted = click_post(page, "提交验收任务", "/tasks")
+    assert accepted.status == 202
+    run_id = accepted.headers["location"].rsplit("/", 1)[-1]
+    page.wait_for_url(f"**/?run={run_id}")
+    expect(page.get_by_text("排队中", exact=True)).to_be_visible()
+    return run_id
+
+
+@pytest.mark.skipif(os.getenv("P92_E2E") != "1", reason="Build the workbench and set P92_E2E=1")
+def test_workbench_recovers_live_progress_cancels_and_reruns(suite, workbench, browser):
+    page, posts, output = workbench
+    run_id = submit_from_workbench(page)
+    expect(page.get_by_text("已记录 0 步")).to_be_visible()
+    expect(page.get_by_text("未判定", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="按原设置重跑")).to_have_count(0)
+    assert suite.progress(run_id)["latest_step"] is None
+    stopped_at = suite.root / "p92-submit-observed"
+    release = suite.root / "p92-release-submit"
+    # Let the real practice site commit before pausing the worker at the step boundary.
+    code = f"""
+from pathlib import Path
+from time import monotonic, sleep
+from acceptance_fixture.browser import BrowserActions
+from acceptance_fixture.cli import main
+submit = BrowserActions._submit
+def pause(self, button, step, **kwargs):
+    submit(self, button, step, **kwargs)
+    if step["run_id"] == {run_id!r}:
+        Path({str(stopped_at)!r}).touch()
+        limit = monotonic() + 45
+        while not Path({str(release)!r}).exists() and monotonic() < limit:
+            sleep(0.05)
+BrowserActions._submit = pause
+main()
+"""
+    progress_path = f"/tasks/{run_id}/progress"
+    cancel_path = f"/tasks/{run_id}/cancel"
+    rerun_path = f"/tasks/{run_id}/rerun"
+    with suite.worker("p92-cancel-worker", prefix=(sys.executable, "-c", code)):
+        try:
+            wait_until(stopped_at.is_file)
+            active = suite.progress(run_id)
+            assert active["task"]["state"] == "running" and active["pending_step"]["action"] == "submit"
+            assert active["recorded_steps"] == len(suite.evidence(run_id)["steps"]) > 0
+            assert len(snapshot(run_id)) == 9
+            recorded = active["recorded_steps"]
+            expect(page.get_by_text("执行中", exact=True)).to_be_visible()
+            expect(page.get_by_text(f"已记录 {recorded} 步")).to_be_visible()
+            expect(page.get_by_text("提交 · 等待记录", exact=False)).to_be_visible()
+            page.screenshot(path=output / "p92-running.png", full_page=True)
+
+            # A temporary service failure has to recover even without an online event.
+            failures = []
+
+            def fail_once(route):
+                failures.append(route.request.method)
+                if len(failures) == 1:
+                    route.fulfill(status=503, json={"detail": "任务记录暂不可用"})
+                else:
+                    route.continue_()
+
+            page.route("**" + progress_path, fail_once)
+            expect(page.get_by_text("连接暂时中断，保留上次记录")).to_be_visible()
+            expect(page.get_by_text(f"已记录 {recorded} 步")).to_be_visible()
+            expect(page.get_by_role("button", name="取消任务")).to_be_disabled()
+            expect(page.get_by_text("连接暂时中断，保留上次记录")).to_have_count(0)
+            page.unroute("**" + progress_path, fail_once)
+            assert len(failures) >= 2 and all(method == "GET" for method in failures)
+
+            accepted = click_post(page, "取消任务", cancel_path)
+            assert accepted.status == 202
+            expect(page.get_by_text("正在取消", exact=True)).to_be_visible()
+            expect(page.get_by_text("未判定", exact=True)).to_be_visible()
+            expect(page.get_by_role("button", name="按原设置重跑")).to_have_count(0)
+            page.screenshot(path=output / "p92-cancel-requested.png", full_page=True)
+            page.context.set_offline(True)
+            expect(page.get_by_text("连接暂时中断，保留上次记录")).to_be_visible()
+            page.screenshot(path=output / "p92-offline.png", full_page=True)
+        finally:
+            release.touch()
+
+        stopped = suite.terminal(run_id)
+        assert stopped["state"] == "cancelled" and stopped["verdict"] == "NOT_EVALUATED"
+        expect(page.get_by_text("正在取消", exact=True)).to_be_visible()
+        page.context.set_offline(False)
+        expect(page.get_by_text("连接暂时中断，保留上次记录")).to_have_count(0)
+        assert page.url.endswith(f"/?run={run_id}")
+        expect(page.get_by_text("已取消", exact=True)).to_be_visible()
+        expect(page.get_by_text(f"已记录 {recorded + 1} 步")).to_be_visible()
+        expect(page.get_by_role("link", name="查看原始报告")).to_be_visible()
+        page.get_by_role("button", name="刷新状态").click()
+        page.reload()
+        expect(page.get_by_text("已取消", exact=True)).to_be_visible()
+        assert page.url.endswith(f"/?run={run_id}")
+        assert posts == ["/tasks", cancel_path]
+        assert len(snapshot(run_id)) == 9
+        assert suite.progress(run_id)["pending_step"] is None
+        originals = {file.name: file.read_bytes() for file in suite.folder(run_id).iterdir() if file.is_file()}
+        page.screenshot(path=output / "p92-cancelled.png", full_page=True)
+
+        accepted = click_post(page, "按原设置重跑", rerun_path, count=2)
+        assert accepted.status == 202
+        new_id = accepted.headers["location"].rsplit("/", 1)[-1]
+        assert new_id != run_id
+        page.wait_for_url(f"**/?run={new_id}")
+        expect(page.get_by_text("通过", exact=True)).to_be_visible()
+        expect(page.get_by_role("link", name="查看原始报告")).to_be_visible()
+        expect(page.get_by_role("link", name=run_id, exact=True)).to_be_visible()
+        page.screenshot(path=output / "p92-rerun.png", full_page=True)
+        page.get_by_role("link", name=run_id, exact=True).click()
+        expect(page.get_by_text("已取消", exact=True)).to_be_visible()
+        page.get_by_role("link", name="查看原始报告").click()
+        expect(page.locator("#display")).to_have_text("已取消")
+
+    rerun = suite.status(new_id)
+    assert rerun["rerun_of"] == run_id and rerun["verdict"] == "PASS"
+    frozen_fields = ("case_id", "case_version", "variant", "dataset", "site", "checker_version", "executor", "rag")
+    assert all(rerun[key] == stopped[key] for key in frozen_fields)
+    assert posts == ["/tasks", cancel_path, rerun_path]
+    assert {file.name: file.read_bytes() for file in suite.folder(run_id).iterdir() if file.is_file()} == originals
+    suite.ledger["p92_live"] = {
+        "browser": browser.version, "running": active, "cancelled": suite.progress(run_id), "rerun": rerun,
+        "posts": posts, "reconnected_to_original": True, "temporary_service_error_recovered": True,
+        "refresh_and_reload_read_only": True, "original_files_unchanged": True, "retained_writes": 1,
+    }
+
+
+@pytest.mark.skipif(os.getenv("P92_E2E") != "1", reason="Build the workbench and set P92_E2E=1")
+def test_workbench_cancels_queued_task_and_recovers_unknown_rerun(suite, workbench):
+    page, posts, output = workbench
+    run_id = submit_from_workbench(page, fault=True)
+    cancel_path = f"/tasks/{run_id}/cancel"
+    rerun_path = f"/tasks/{run_id}/rerun"
+    assert click_post(page, "取消任务", cancel_path).status == 200
+    expect(page.get_by_text("已取消", exact=True)).to_be_visible()
+    expect(page.get_by_text("未判定", exact=True)).to_be_visible()
+    assert snapshot(run_id) == [] and suite.progress(run_id)["recorded_steps"] == 0
+    reruns = []
+
+    def drop_reply(route):
+        accepted = route.fetch()
+        assert accepted.status == 202
+        reruns.append(accepted.headers["location"].rsplit("/", 1)[-1])
+        route.abort()
+
+    pattern = "**" + rerun_path
+    page.route(pattern, drop_reply)
+    page.get_by_role("button", name="按原设置重跑").click()
+    expect(page.get_by_text("暂时无法确认是否创建了新任务。请先到运行历史核对。")).to_be_visible()
+    page.unroute(pattern, drop_reply)
+    new_id, = reruns
+    assert page.url.endswith(f"/?run={run_id}")
+    page.get_by_role("link", name="查看最新历史").click()
+    page.locator(f'a[href="/?run={new_id}"]').click()
+    expect(page.get_by_text("排队中", exact=True)).to_be_visible()
+    with suite.worker("p92-fault-worker"):
+        expect(page.get_by_text("发现问题", exact=True)).to_be_visible()
+        expect(page.get_by_role("link", name="查看原始报告")).to_be_visible()
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("innerWidth === document.documentElement.scrollWidth")
+    page.screenshot(path=output / "p92-mobile-fault.png", full_page=True)
+    page.set_viewport_size({"width": 320, "height": 780})
+    assert page.evaluate("innerWidth === document.documentElement.scrollWidth")
+    page.get_by_role("link", name="查看原始报告").click()
+    expect(page.locator("#display")).to_have_text("发现问题")
+    assert posts == ["/tasks", cancel_path, rerun_path]
+    assert suite.status(new_id)["rerun_of"] == run_id
+    assert suite.status(new_id)["variant"] == "fault"
+    assert check_archive(suite.folder(new_id))["verdict"] == "FAIL"
+    suite.ledger["p92_uncertain_rerun"] = {
+        "queued_cancel": suite.progress(run_id), "rerun": suite.status(new_id), "posts": posts,
+        "reply_lost": True, "viewport_widths": [390, 320], "browser_recovered_rerun_from_history": True,
+    }

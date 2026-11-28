@@ -22,8 +22,9 @@ case "${1:-}" in
     *) echo "Usage: bash scripts/verify-p23.sh [--with-create|--with-checker|--with-reports|--with-agent|--with-rag|--with-tasks] [pytest args]" >&2; exit 2 ;;
 esac
 if (( $# )); then shift; fi
-mkdir -p "$PWD/artifacts/$stage"
-P23_EVIDENCE_DIR="$(mktemp -d "$PWD/artifacts/$stage/run.XXXXXXXX")"
+evidence_root="${P23_EVIDENCE_ROOT:-$PWD/artifacts/$stage}"
+mkdir -p "$evidence_root"
+P23_EVIDENCE_DIR="$(mktemp -d "$evidence_root/run.XXXXXXXX")"
 if [[ "$stage" != p23 ]]; then
     export P24_EVIDENCE_DIR="$P23_EVIDENCE_DIR"
 fi

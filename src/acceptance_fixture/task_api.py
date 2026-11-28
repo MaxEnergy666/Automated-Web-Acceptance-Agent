@@ -3,19 +3,22 @@
 from asyncio import to_thread
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from pathlib import Path
 from threading import Event, Thread
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Depends, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .contracts import FAMILIES, Contract
+from .contracts import FAMILIES, SITE_VERSION, Contract
 from .records import TERMINAL, RecordError, record_store
-from .reporting import create_report_app
+from .reporting import LABELS, TITLES, create_report_app
 from .task_queue import dispatch_loop
 from .task_store import TaskJobs, TaskNotFound, task_id
 from .task_worker import model_binding, rag_store
@@ -57,6 +60,8 @@ def status(run, job):
     return {**{key: run[key] for key in ("run_id", "rerun_of", "case_id", "case_version", "dataset", "site",
                                          "checker_version", "variant", "state", "verdict", "reason", "summary",
                                          "finished_at", "report_state")},
+            "case_title": TITLES.get(run["case_id"], run["case_id"]),
+            "terminal": run["state"] in TERMINAL,
             "executor": settings["executor"], "rag": settings["rag"], "rag_snapshot": settings["rag_snapshot"],
             "model": settings.get("model"), "created_at": run["started_at"], "started_at": job["claimed_at"],
             "cancel_requested_at": job["cancel_requested_at"],
@@ -111,6 +116,19 @@ def create_task_app(settings):
             conn.execute(text("SELECT 1 FROM task_jobs LIMIT 1"))
         return {"status": "ok"}
 
+    @app.get("/tasks/catalog")
+    def catalog():
+        return {"site": {"id": SITE_VERSION, "title": "事项管理练习站"},
+                "cases": [{"id": case_id, "title": TITLES.get(case_id, case_id)} for case_id in FAMILIES]}
+
+    @app.get("/tasks")
+    def history(response: Response, jobs: JobStore, limit: Annotated[int, Query(ge=1, le=100)] = 20,
+                before: str | None = None):
+        rows = jobs.history(limit=limit + 1, before=task_id(before) if before is not None else None)
+        items = [status(run, job) for run, job in rows[:limit]]
+        response.headers["Cache-Control"] = "no-store"
+        return {"items": items, "next_before": items[-1]["run_id"] if len(rows) > limit else None}
+
     @app.post("/tasks", status_code=202, dependencies=[Depends(local_mutation)])
     def submit(request: Submission, response: Response, jobs: JobStore):
         try:
@@ -123,6 +141,18 @@ def create_task_app(settings):
     @app.get("/tasks/{run_id}")
     def get(run_id: str, jobs: JobStore):
         return status(*jobs.get(task_id(run_id)))
+
+    @app.get("/tasks/{run_id}/progress")
+    def progress(run_id: str, response: Response, jobs: JobStore):
+        run, job, steps = jobs.progress(task_id(run_id))
+        for step in (steps["latest_step"], steps["pending_step"]):
+            if step is not None:
+                step["action_label"] = LABELS.get(step["action"], "网页操作")
+        latest = steps["latest_step"]
+        if latest is not None:
+            latest["status_label"] = LABELS.get(latest["status"], "已记录")
+        response.headers["Cache-Control"] = "no-store"
+        return {"task": status(run, job), **steps}
 
     @app.get("/tasks/{run_id}/evidence")
     def evidence(run_id: str, jobs: JobStore):
@@ -160,5 +190,19 @@ def create_task_app(settings):
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
         return register(jobs, contract, frozen, response, parent=run_id)
+
+    frontend = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    assets = frontend / "assets"
+    frontend_built = assets.is_dir()
+    if frontend_built:
+        app.mount("/assets", StaticFiles(directory=assets), name="task-frontend-assets")
+
+    @app.get("/", include_in_schema=False)
+    def home():
+        index = frontend / "index.html"
+        if not frontend_built or not index.is_file():
+            return PlainTextResponse("验收工作台尚未构建。请在项目目录执行 pnpm --dir frontend build 后重启任务服务。",
+                                     status_code=503)
+        return FileResponse(index, headers={"Cache-Control": "no-store"})
 
     return app

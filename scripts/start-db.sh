@@ -12,8 +12,10 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 project_dir="$(cd -- "$script_dir/.." && pwd -P)"
 export ACCEPTANCE_STATE_DIR="${ACCEPTANCE_STATE_DIR:-${HOME:?HOME is required}/.local/state/website-acceptance/p2}"
 export ACCEPTANCE_MYSQL_PORT="${ACCEPTANCE_MYSQL_PORT:-3308}"
+compose_project="${ACCEPTANCE_COMPOSE_PROJECT:-website-acceptance-p2}"
 
 [[ "$ACCEPTANCE_STATE_DIR" == /* ]] || die 'ACCEPTANCE_STATE_DIR must be an absolute Linux path.'
+[[ "$compose_project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die 'Invalid ACCEPTANCE_COMPOSE_PROJECT.'
 [[ "$ACCEPTANCE_MYSQL_PORT" =~ ^[0-9]{1,5}$ ]] || die 'ACCEPTANCE_MYSQL_PORT must be a port number.'
 port_number=$((10#$ACCEPTANCE_MYSQL_PORT))
 (( port_number >= 1 && port_number <= 65535 )) || die 'ACCEPTANCE_MYSQL_PORT must be between 1 and 65535.'
@@ -52,7 +54,7 @@ for secret_name in "${secret_names[@]}"; do
 done
 
 # Never silently create new passwords for an already initialized project volume.
-if (( missing_secret_count > 0 )) && docker volume inspect website-acceptance-p2_mysql_data >/dev/null 2>&1; then
+if (( missing_secret_count > 0 )) && docker volume inspect "${compose_project}_mysql_data" >/dev/null 2>&1; then
   die 'The project data volume already exists but secret files are missing. Restore the original files; no database data was changed.'
 fi
 
@@ -69,7 +71,7 @@ for secret_name in "${secret_names[@]}"; do
   chmod 444 -- "$secret_path"
 done
 compose=(docker compose --project-directory "$project_dir"
-  --project-name website-acceptance-p2 --file "$project_dir/compose.yaml")
+  --project-name "$compose_project" --file "$project_dir/compose.yaml")
 "${compose[@]}" up --detach --wait --wait-timeout 240 mysql
 "${compose[@]}" exec -T mysql bash -s <"$project_dir/infra/mysql/001-p23.sh"
 for migration in 002-p26.sql 003-p5.sql 004-p6.sql; do

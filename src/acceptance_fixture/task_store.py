@@ -59,6 +59,40 @@ class TaskJobs:
             job = job_row(conn, run_id, self.port)
             return run_row(conn, run_id), job
 
+    def progress(self, run_id):
+        with self.engine.begin() as conn:
+            job = job_row(conn, run_id, self.port)
+            run = run_row(conn, run_id)
+            steps = conn.execute(text("""
+                SELECT step_no, action, status FROM run_steps WHERE run_id=:id ORDER BY step_no
+            """), {"id": run_id}).mappings().all()
+            latest = dict(steps[-1]) if steps else None
+            pending = None
+            if run["state"] in ("running", "cancel_requested"):
+                row = conn.execute(text("""
+                    SELECT step_no, action FROM action_intents
+                    WHERE run_id=:id AND step_no>:latest ORDER BY step_no LIMIT 1
+                """), {"id": run_id, "latest": latest["step_no"] if latest else 0}).mappings().one_or_none()
+                pending = dict(row) if row is not None else None
+        return run, job, {"recorded_steps": len(steps), "latest_step": latest, "pending_step": pending}
+
+    def history(self, *, limit, before=None):
+        params = {"port": self.port, "limit": limit}
+        boundary = ""
+        with self.engine.begin() as conn:
+            if before is not None:
+                job_row(conn, before, self.port)
+                params.update(before_id=before, before_time=run_row(conn, before)["started_at"])
+                boundary = "AND (r.started_at < :before_time OR (r.started_at = :before_time AND r.run_id < :before_id))"
+            rows = conn.execute(text(f"""
+                SELECT r.*, j.settings, j.claimed_at, j.cancel_requested_at, j.delivery_attempts,
+                    j.delivered_at, j.delivery_error
+                FROM task_jobs j JOIN acceptance_runs r ON r.run_id=j.run_id
+                WHERE j.broker_port=:port {boundary}
+                ORDER BY r.started_at DESC, r.run_id DESC LIMIT :limit
+            """), params).mappings().all()
+        return [(row, {**row, "settings": json.loads(row["settings"])}) for row in rows]
+
     def due(self):
         with self.engine.connect() as conn:
             return conn.execute(text("""
