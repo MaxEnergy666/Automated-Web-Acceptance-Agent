@@ -12,9 +12,9 @@ jobs:
   browser-checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    env:
-      ACCEPTANCE_P8_STATE_DIR: ${{ runner.temp }}/acceptance-p8
     steps:
+      - name: Set shared acceptance state directory
+        run: printf 'ACCEPTANCE_P8_STATE_DIR=%s\n' "$RUNNER_TEMP/acceptance-p8" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
